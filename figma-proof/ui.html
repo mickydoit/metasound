@@ -19,6 +19,7 @@
  <tr><td>mean gap</td><td id="avgGapMs">0</td></tr>
  <tr><td>min / max gap</td><td id="mm">0</td></tr>
  <tr><td>effective rate</td><td id="hz">0</td></tr>
+ <tr><td>rebuilds run</td><td id="rebuilds">0</td></tr>
 </table>
 <h4>recursion</h4>
 <table>
@@ -29,6 +30,8 @@
 <table>
  <tr><td>last gap</td><td id="gap">0</td></tr>
  <tr><td>surface gap A-B</td><td id="dist">0</td></tr>
+ <tr><td>connect distance</td><td id="connect">0</td></tr>
+ <tr><td>state</td><td id="state">-</td></tr>
 </table>
 <script>
  const $ = (i) => document.getElementById(i);
@@ -36,7 +39,7 @@
  $('connect').oninput = (e) => { $('co').textContent = e.target.value;
    parent.postMessage({pluginMessage:{type:'connect', value:+e.target.value}}, '*'); };
  onmessage = (e) => { const m = e.data.pluginMessage; if(!m) return;
-   for (const k of ['events','sourceEvents','derivedEvents','avgGapMs','hz','echoes','echoLagMs','gap','dist'])
+   for (const k of ['events','sourceEvents','derivedEvents','avgGapMs','hz','echoes','echoLagMs','gap','dist','rebuilds','connect','state'])
      if (m[k] !== undefined && $(k)) $(k).textContent = m[k];
    if (m.minGapMs !== undefined) $('mm').textContent = m.minGapMs + ' / ' + m.maxGapMs;
    if (m.status) { const s=$('status'); s.textContent=m.status;
