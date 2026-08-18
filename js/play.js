@@ -103,8 +103,17 @@ const PRESETS = {
   cluster: () => setComposition([[0, -110, 86], [-120, 70, 72], [120, 65, 66], [250, -60, 30]]),
   random: () => {
     const n = 4 + Math.floor(Math.random() * 5), ls = [];
-    for (let i = 0; i < n; i++)
-      ls.push([-320 + Math.random() * 640, -200 + Math.random() * 400, 26 + Math.random() * 90]);
+    for (let i = 0; i < n; i++) {
+      // Reject a placement that sits almost on top of an existing lobe: it
+      // contributes nothing to the silhouette and overprints its label.
+      for (let tries = 0; tries < 40; tries++) {
+        const x = -320 + Math.random() * 640, y = -200 + Math.random() * 400;
+        const r = 26 + Math.random() * 90;
+        const clash = ls.some(([px, py, pr]) =>
+          Math.hypot(px - x, py - y) < Math.max(pr, r) * 0.7);
+        if (!clash) { ls.push([x, y, r]); break; }
+      }
+    }
     setComposition(ls);
   },
 };
@@ -125,20 +134,31 @@ const addLink = (a, b) => {
 // arrangement, so a row of lobes becomes a chain and a cluster becomes a branch.
 function autolinkTree() {
   if (lobes.length < 2) return;
-  const inTree = new Set([lobes[0].id]);
-  while (inTree.size < lobes.length) {
-    let best = null, bestGap = Infinity;
-    for (const a of lobes) {
-      if (!inTree.has(a.id)) continue;
-      for (const b of lobes) {
-        if (inTree.has(b.id)) continue;
-        const g = surfaceGap(a, b);
-        if (g < bestGap && inReach(a, b)) { bestGap = g; best = [a, b]; }
+  // A spanning FOREST, not a tree. Growing from a single seed and breaking when
+  // the frontier runs dry abandons every other group — so a second cluster kept
+  // its lobes unlinked, and any overlapping pair inside it rendered as two raw
+  // circles crossing at a hard lens. Whenever the frontier is exhausted, reseed
+  // from an unvisited lobe and keep going.
+  const seen = new Set();
+  while (seen.size < lobes.length) {
+    const seed = lobes.find((l) => !seen.has(l.id));
+    seen.add(seed.id);
+    const comp = new Set([seed.id]);
+    for (;;) {
+      let best = null, bestGap = Infinity;
+      for (const a of lobes) {
+        if (!comp.has(a.id)) continue;
+        for (const b of lobes) {
+          if (comp.has(b.id) || seen.has(b.id)) continue;
+          const g = surfaceGap(a, b);
+          if (g < bestGap && inReach(a, b)) { bestGap = g; best = [a, b]; }
+        }
       }
+      if (!best) break;
+      addLink(best[0], best[1]);
+      comp.add(best[1].id);
+      seen.add(best[1].id);
     }
-    if (!best) break;                          // remainder is out of reach: a forest
-    addLink(best[0], best[1]);
-    inTree.add(best[1].id);
   }
 }
 function autolinkAll() {
@@ -193,6 +213,15 @@ function pathFrom(p, segs) {
   }
   p.closePath();
   return p;
+}
+
+// Connected components over ACTIVE links, so the readout says how many separate
+// forms the composition actually has.
+function pieces(R) {
+  const parent = new Map(lobes.map((l) => [l.id, l.id]));
+  const find = (a) => (parent.get(a) === a ? a : (parent.set(a, find(parent.get(a))), parent.get(a)));
+  for (const r of R) if (r.on) parent.set(find(r.a.id), find(r.b.id));
+  return new Set(lobes.map((l) => find(l.id))).size;
 }
 
 function draw() {
@@ -278,7 +307,7 @@ function draw() {
   const on = R.filter((r) => r.on).length;
   const nc = lobes.filter((l) => !isConvex(shaped(l))).length;
   document.getElementById('readout').textContent =
-    `lobes      ${lobes.length}   links ${links.length} (${on} active)\n`
+    `lobes      ${lobes.length}   links ${links.length} (${on} active)   pieces ${pieces(R)}\n`
     + `warped     ${lobes.filter((l) => l.amp > 0).length} of ${lobes.length}`
     + `   past convex cap: ${nc}\n`
     + R.map((r) => `${(r.a.id + '-' + r.b.id).padEnd(5)} ${r.on ? 'ON ' : 'off'} `
