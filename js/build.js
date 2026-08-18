@@ -4,7 +4,7 @@
 // sets the fillet radius at every live connection. The user eventually turns
 // one knob; the debug view sees every carver it produced.
 
-import { circleRing, hullRing, flowRings } from './csg.js';
+import { circleRing, hullRing, flowRings, bezierBridgeRing } from './csg.js';
 import { solveFusion } from './geom.js';
 
 // Fillet disc centres: tangent to both lobes, one each side. R must exceed
@@ -39,13 +39,23 @@ export function build(comp, tol = 0.25) {
     debug.links.push({ a: k.a, b: k.b, on, gap: +gap.toFixed(1), mode: k.mode });
     if (!on) continue;
     const f = solveFusion(a, b, k.fusion ?? p.fusion, p.minNeck);
-    positives.push(hullRing(a.x, a.y, a.r * f, b.x, b.y, b.r * f, tol));
-    debug.bridges.push({ a: k.a, b: k.b, fusion: +f.toFixed(2) });
-    // derived concavity
-    const R = (k.joinFlow ?? p.joinFlow) * (a.r + b.r) / 2;
-    if (R > 0) for (const c of filletCentres(a.x, a.y, a.r * f, b.x, b.y, b.r * f, R)) {
-      negatives.push(circleRing(c.x, c.y, c.r, tol));
-      debug.carvers.push({ ...c, from: `${k.a}-${k.b}`, kind: 'fillet' });
+    if (p.bridge === 'bezier') {
+      // The cubic bridge produces its own concavity, so it needs no carver.
+      // That keeps carvers for genuine negative space rather than doubling as
+      // fillets — which is where they were eating lobes and reaching neighbours.
+      const spread = k.spread ?? p.spread ?? 0.6;
+      const ring = bezierBridgeRing(a.x, a.y, a.r * f, b.x, b.y, b.r * f,
+                                    { spread, handleRate: p.handleRate ?? 2.4 }, tol);
+      if (ring) positives.push(ring);
+      debug.bridges.push({ a: k.a, b: k.b, fusion: +f.toFixed(2), spread, kind: 'bezier' });
+    } else {
+      positives.push(hullRing(a.x, a.y, a.r * f, b.x, b.y, b.r * f, tol));
+      debug.bridges.push({ a: k.a, b: k.b, fusion: +f.toFixed(2), kind: 'hull' });
+      const R = (k.joinFlow ?? p.joinFlow) * (a.r + b.r) / 2;
+      if (R > 0) for (const c of filletCentres(a.x, a.y, a.r * f, b.x, b.y, b.r * f, R)) {
+        negatives.push(circleRing(c.x, c.y, c.r, tol));
+        debug.carvers.push({ ...c, from: `${k.a}-${k.b}`, kind: 'fillet' });
+      }
     }
   }
 
