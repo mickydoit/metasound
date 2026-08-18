@@ -1,0 +1,24 @@
+<meta charset="utf-8"><title>lobeform — geometry prototype</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; display:flex; height:100vh; font:13px/1.4 ui-sans-serif,system-ui,sans-serif; }
+  #cv { flex:1; display:block; }
+  aside { width:260px; padding:14px; overflow:auto; border-left:1px solid #0002;
+          background:#fafafa; color:#111; }
+  h4 { margin:16px 0 6px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; opacity:.55; }
+  label { display:block; margin:8px 0; font-size:12px; }
+  label.chk { display:flex; gap:6px; align-items:center; margin:5px 0; }
+  input[type=range] { width:100%; }
+  output { float:right; font:11px ui-monospace,monospace; opacity:.6; }
+  select, button { width:100%; padding:5px; margin-bottom:6px; font:inherit; }
+  pre { font:10px/1.5 ui-monospace,monospace; white-space:pre-wrap; opacity:.7; margin-top:14px; }
+</style>
+<canvas id="cv"></canvas>
+<aside>
+  <select id="fixture"></select>
+  <button id="reset">reset positions</button>
+  <div id="panel"></div>
+  <pre id="readout"></pre>
+</aside>
+<script type="module" src="./js/app.js"></script>
