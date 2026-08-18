@@ -24,12 +24,12 @@ try {
   await import(new URL('../js/play.js', import.meta.url).href);
   console.log('WIRING OK — no throw');
   console.log('readout produced:\n' + nodes.readout.textContent);
-  console.log('slider values set:',
-    ['s_spread','s_fusion','s_attraction','s_handleRate','s_rA','s_rB']
-      .map((k) => k + '=' + nodes[k].value).join('  '));
-  console.log('labels set:',
-    ['o_spread','o_fusion','o_attraction','o_handleRate','o_rA','o_rB']
-      .map((k) => k + '=' + nodes[k].textContent).join('  '));
+  const SL = ['spread','fusion','attraction','handleRate','warp','order','phaseSpread'];
+  console.log('sliders set:', SL.map((k) => k + '=' + nodes['s_' + k].value).join('  '));
+  console.log('labels  set:', SL.map((k) => k + '=' + nodes['o_' + k].textContent).join('  '));
+  console.log('link list html:', JSON.stringify(String(nodes.linklist.innerHTML).slice(0, 90)));
+  console.log('selected readout:', nodes.o_sel.textContent, '/ radius', nodes.o_selR.textContent);
+  console.log('link count label:', nodes.o_linkCount.textContent);
   console.log('error banner display:', JSON.stringify(nodes.err.style.display || '(unset)'));
 } catch (e) {
   console.log('WIRING THREW:', e.message);
