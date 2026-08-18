@@ -59,6 +59,10 @@ const centre = (n) => ({ x: n.x + n.width / 2, y: n.y + n.height / 2, r: n.width
 let comp = null, lobeA = null, lobeB = null, bridge = null;
 
 async function build() {
+  for (const n of figma.currentPage.children.slice()) {
+    const role = n.getPluginData(R);
+    if (role === 'composition' || n.name === 'lobeform composition') n.remove();
+  }
   const mk = (name, cx, cy, r) => {
     const e = figma.createEllipse();
     e.name = name;
@@ -95,8 +99,19 @@ async function rebuild() {
   const d = Math.hypot(B.x - A.x, B.y - A.y) - A.r - B.r;
   const data = d > CONNECT ? null : hullPathData(A.x, A.y, A.r, B.x, B.y, B.r);
   writing = true; writeAt = Date.now();
-  if (data) { bridge.vectorPaths = [{ windingRule: 'NONZERO', data }]; bridge.visible = true; }
-  else { bridge.visible = false; }   // empty path data can throw; hide instead
+  if (data) {
+    // vectorPaths is in the node's LOCAL space. After assignment Figma
+    // re-normalises the vertices to the node origin and shifts x/y to
+    // compensate, so writing absolute page coordinates into a node that is
+    // already offset adds that offset to itself and compounds on every
+    // rebuild. Zeroing the origin first makes the normalisation land the
+    // node exactly at the path's own minimum.
+    bridge.x = 0; bridge.y = 0;
+    bridge.vectorPaths = [{ windingRule: 'NONZERO', data }];
+    bridge.visible = true;
+  } else {
+    bridge.visible = false;          // empty path data can throw; hide instead
+  }
   writing = false;
   return d;
 }
@@ -108,7 +123,20 @@ let events = 0, sourceEvents = 0, derivedEvents = 0, last = 0;
 const gaps = [];
 let t0 = Date.now();
 
-figma.on('documentchange', async (ev) => {
+async function arm() {
+  try {
+    // Required under dynamic-page access, and the reason the listener never
+    // registered before. Without it figma.on('documentchange') throws.
+    await figma.loadAllPagesAsync();
+    figma.on('documentchange', onChange);
+    figma.ui.postMessage({ type: 'status', status: 'listening' });
+  } catch (e) {
+    figma.ui.postMessage({ type: 'status', status: 'FAILED: ' + (e && e.message) });
+  }
+}
+arm();
+
+async function onChange(ev) {
   const now = Date.now();
   events++;
   let touchedSource = false;
@@ -124,11 +152,18 @@ figma.on('documentchange', async (ev) => {
   }
   if (last) gaps.push(now - last);
   last = now;
-  if (touchedSource && !writing) {
-    const d = await rebuild();
-    figma.ui.postMessage({ type: 'stat', ...stats(), gap: gaps[gaps.length - 1] || 0, dist: Math.round(d) });
-  }
-});
+  // Post on EVERY event, not only when a tagged source moved. The old form
+  // meant an untagged node left the panel frozen at zero with no explanation,
+  // which is exactly how a dead listener and a working one looked identical.
+  let d = null;
+  if (touchedSource && !writing) d = await rebuild();
+  figma.ui.postMessage({
+    type: 'stat', ...stats(),
+    gap: gaps[gaps.length - 1] || 0,
+    dist: d === null ? '-' : Math.round(d),
+    status: touchedSource ? 'listening' : 'change on an UNTAGGED node - not ours',
+  });
+}
 
 function stats() {
   const g = gaps.slice(-60);

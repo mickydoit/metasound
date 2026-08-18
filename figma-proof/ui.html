@@ -10,6 +10,7 @@
 <button id="reset">2 — reset counters, then drag Lobe A</button>
 <label>connect distance <output id="co">140</output>
   <input type="range" id="connect" min="0" max="500" value="140" style="width:100%"></label>
+<div id="status" style="padding:6px 8px;border-radius:4px;background:#fee;color:#900;font:11px ui-monospace,monospace">not armed yet</div>
 <h4>documentchange</h4>
 <table>
  <tr><td>events</td><td id="events">0</td></tr>
@@ -38,5 +39,7 @@
    for (const k of ['events','sourceEvents','derivedEvents','avgGapMs','hz','echoes','echoLagMs','gap','dist'])
      if (m[k] !== undefined && $(k)) $(k).textContent = m[k];
    if (m.minGapMs !== undefined) $('mm').textContent = m.minGapMs + ' / ' + m.maxGapMs;
+   if (m.status) { const s=$('status'); s.textContent=m.status;
+     const ok = m.status.indexOf('FAILED')<0; s.style.background = ok?'#efe':'#fee'; s.style.color = ok?'#060':'#900'; }
  };
 </script>
