@@ -1,0 +1,42 @@
+<style>
+ body{font:12px/1.5 ui-sans-serif,system-ui;margin:0;padding:12px;color:#111}
+ button{width:100%;padding:7px;margin:0 0 6px;font:inherit}
+ table{width:100%;border-collapse:collapse;font:11px ui-monospace,monospace}
+ td{padding:2px 0;border-bottom:1px solid #eee} td:last-child{text-align:right;font-weight:600}
+ h4{margin:12px 0 4px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;opacity:.5}
+ label{display:block;font-size:11px;margin:6px 0}
+</style>
+<button id="build">1 — build composition</button>
+<button id="reset">2 — reset counters, then drag Lobe A</button>
+<label>connect distance <output id="co">140</output>
+  <input type="range" id="connect" min="0" max="500" value="140" style="width:100%"></label>
+<h4>documentchange</h4>
+<table>
+ <tr><td>events</td><td id="events">0</td></tr>
+ <tr><td>on source nodes</td><td id="sourceEvents">0</td></tr>
+ <tr><td>on derived nodes (echo)</td><td id="derivedEvents">0</td></tr>
+ <tr><td>mean gap</td><td id="avgGapMs">0</td></tr>
+ <tr><td>min / max gap</td><td id="mm">0</td></tr>
+ <tr><td>effective rate</td><td id="hz">0</td></tr>
+</table>
+<h4>recursion</h4>
+<table>
+ <tr><td>derived-write echoes</td><td id="echoes">0</td></tr>
+ <tr><td>mean echo lag</td><td id="echoLagMs">0</td></tr>
+</table>
+<h4>live</h4>
+<table>
+ <tr><td>last gap</td><td id="gap">0</td></tr>
+ <tr><td>surface gap A-B</td><td id="dist">0</td></tr>
+</table>
+<script>
+ const $ = (i) => document.getElementById(i);
+ for (const b of ['build','reset']) $(b).onclick = () => parent.postMessage({pluginMessage:{type:b}}, '*');
+ $('connect').oninput = (e) => { $('co').textContent = e.target.value;
+   parent.postMessage({pluginMessage:{type:'connect', value:+e.target.value}}, '*'); };
+ onmessage = (e) => { const m = e.data.pluginMessage; if(!m) return;
+   for (const k of ['events','sourceEvents','derivedEvents','avgGapMs','hz','echoes','echoLagMs','gap','dist'])
+     if (m[k] !== undefined && $(k)) $(k).textContent = m[k];
+   if (m.minGapMs !== undefined) $('mm').textContent = m.minGapMs + ' / ' + m.maxGapMs;
+ };
+</script>
