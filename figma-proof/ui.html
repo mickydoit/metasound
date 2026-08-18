@@ -1,48 +1,98 @@
 <style>
- body{font:12px/1.5 ui-sans-serif,system-ui;margin:0;padding:12px;color:#111}
+ body{font:12px/1.45 ui-sans-serif,system-ui;margin:0;padding:12px;color:#111}
  button{width:100%;padding:7px;margin:0 0 6px;font:inherit}
- table{width:100%;border-collapse:collapse;font:11px ui-monospace,monospace}
- td{padding:2px 0;border-bottom:1px solid #eee} td:last-child{text-align:right;font-weight:600}
- h4{margin:12px 0 4px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;opacity:.5}
- label{display:block;font-size:11px;margin:6px 0}
+ table{width:100%;border-collapse:collapse;font:11px ui-monospace,monospace;margin-bottom:2px}
+ td{padding:2px 0;border-bottom:1px solid #eee}
+ td:last-child{text-align:right;font-weight:600}
+ h4{margin:13px 0 3px;font-size:10px;letter-spacing:.09em;text-transform:uppercase;opacity:.5}
+ label{display:block;font-size:11px;margin:7px 0}
+ output{float:right;font:11px ui-monospace,monospace;opacity:.6}
+ input[type=range]{width:100%}
+ #v_status{padding:6px 8px;border-radius:4px;background:#fee;color:#900;
+   font:11px ui-monospace,monospace;margin-bottom:8px}
 </style>
-<button id="build">1 — build composition</button>
-<button id="reset">2 — reset counters, then drag Lobe A</button>
-<label>connect distance <output id="co">140</output>
-  <input type="range" id="connect" min="0" max="500" value="140" style="width:100%"></label>
-<div id="status" style="padding:6px 8px;border-radius:4px;background:#fee;color:#900;font:11px ui-monospace,monospace">not armed yet</div>
-<h4>documentchange</h4>
+<div id="v_status">not armed yet</div>
+<button id="b_build">1 — build composition</button>
+<button id="b_reset">2 — reset counters, then drag Lobe A</button>
+<button id="b_bench">3 — benchmark compute vs write</button>
+
+<label>connect distance <output id="o_connect">260</output>
+  <input type="range" id="s_connect" min="0" max="600" value="260" step="1"></label>
+<label>spread (join flow) <output id="o_spread">0.60</output>
+  <input type="range" id="s_spread" min="0.15" max="1" value="0.6" step="0.01"></label>
+<label>fusion <output id="o_fusion">1.00</output>
+  <input type="range" id="s_fusion" min="0.3" max="1" value="1" step="0.01"></label>
+
+<h4>event delivery</h4>
 <table>
- <tr><td>events</td><td id="events">0</td></tr>
- <tr><td>on source nodes</td><td id="sourceEvents">0</td></tr>
- <tr><td>on derived nodes (echo)</td><td id="derivedEvents">0</td></tr>
- <tr><td>mean gap</td><td id="avgGapMs">0</td></tr>
- <tr><td>min / max gap</td><td id="mm">0</td></tr>
- <tr><td>effective rate</td><td id="hz">0</td></tr>
- <tr><td>rebuilds run</td><td id="rebuilds">0</td></tr>
+ <tr><td>callback batches</td><td id="v_cbBatches">0</td></tr>
+ <tr><td>mutation records</td><td id="v_mutRecords">0</td></tr>
+ <tr><td>&nbsp;&nbsp;source records</td><td id="v_srcRecords">0</td></tr>
+ <tr><td>&nbsp;&nbsp;derived records</td><td id="v_drvRecords">0</td></tr>
+ <tr><td>burst median gap</td><td id="v_burstMedian">0</td></tr>
+ <tr><td>burst p90 / p95</td><td id="v_p9095">0</td></tr>
+ <tr><td>burst min gap</td><td id="v_burstMin">0</td></tr>
+ <tr><td>burst effective Hz</td><td id="v_burstHz">0</td></tr>
+ <tr><td>longest idle (excluded)</td><td id="v_longestIdle">0</td></tr>
 </table>
-<h4>recursion</h4>
+
+<h4>rebuild</h4>
 <table>
- <tr><td>derived-write echoes</td><td id="echoes">0</td></tr>
- <tr><td>mean echo lag</td><td id="echoLagMs">0</td></tr>
+ <tr><td>requests</td><td id="v_rebuildRequests">0</td></tr>
+ <tr><td>executed</td><td id="v_rebuildsRun">0</td></tr>
+ <tr><td>records coalesced</td><td id="v_rebuildsCoalesced">0</td></tr>
+ <tr><td>geometry mean ms</td><td id="v_geomMean">0</td></tr>
+ <tr><td>vector write mean ms</td><td id="v_writeMean">0</td></tr>
+ <tr><td>total mean ms</td><td id="v_totalMean">0</td></tr>
+ <tr><td>bench: geometry µs</td><td id="v_benchGeomUs">-</td></tr>
+ <tr><td>bench: write ms</td><td id="v_benchWriteMs">-</td></tr>
 </table>
-<h4>live</h4>
+
+<h4>echo protection</h4>
 <table>
- <tr><td>last gap</td><td id="gap">0</td></tr>
- <tr><td>surface gap A-B</td><td id="dist">0</td></tr>
- <tr><td>connect distance</td><td id="connect">0</td></tr>
- <tr><td>state</td><td id="state">-</td></tr>
+ <tr><td>echoes detected</td><td id="v_echoesDetected">0</td></tr>
+ <tr><td>echoes ignored</td><td id="v_echoesIgnored">0</td></tr>
+ <tr><td>echoes causing rebuild</td><td id="v_echoesCausedRebuild">0</td></tr>
+ <tr><td>echo lag mean ms</td><td id="v_echoLagMean">0</td></tr>
+</table>
+
+<h4>live geometry</h4>
+<table>
+ <tr><td>surface gap</td><td id="v_liveGap">0</td></tr>
+ <tr><td>threshold</td><td id="v_connect">0</td></tr>
+ <tr><td>neck width</td><td id="v_neck">0</td></tr>
+ <tr><td>fusion / spread</td><td id="v_fs">-</td></tr>
+ <tr><td>state</td><td id="v_state">-</td></tr>
 </table>
 <script>
  const $ = (i) => document.getElementById(i);
- for (const b of ['build','reset']) $(b).onclick = () => parent.postMessage({pluginMessage:{type:b}}, '*');
- $('connect').oninput = (e) => { $('co').textContent = e.target.value;
-   parent.postMessage({pluginMessage:{type:'connect', value:+e.target.value}}, '*'); };
- onmessage = (e) => { const m = e.data.pluginMessage; if(!m) return;
-   for (const k of ['events','sourceEvents','derivedEvents','avgGapMs','hz','echoes','echoLagMs','gap','dist','rebuilds','connect','state'])
-     if (m[k] !== undefined && $(k)) $(k).textContent = m[k];
-   if (m.minGapMs !== undefined) $('mm').textContent = m.minGapMs + ' / ' + m.maxGapMs;
-   if (m.status) { const s=$('status'); s.textContent=m.status;
-     const ok = m.status.indexOf('FAILED')<0; s.style.background = ok?'#efe':'#fee'; s.style.color = ok?'#060':'#900'; }
+ const send = (o) => parent.postMessage({ pluginMessage: o }, '*');
+ $('b_build').onclick = () => send({ type: 'build' });
+ $('b_reset').onclick = () => send({ type: 'reset' });
+ $('b_bench').onclick = () => send({ type: 'bench' });
+ for (const k of ['connect', 'spread', 'fusion']) {
+   $('s_' + k).oninput = (e) => {
+     const v = +e.target.value;
+     $('o_' + k).textContent = k === 'connect' ? v : v.toFixed(2);
+     send({ type: 'param', key: k, value: v });
+   };
+ }
+ // Every readout id is prefixed v_ and every control s_/o_, so a table cell can
+ // never shadow a slider again - that collision is what reported threshold 0.
+ const KEYS = ['cbBatches','mutRecords','srcRecords','drvRecords','burstMedian','burstMin',
+   'burstHz','longestIdle','rebuildRequests','rebuildsRun','rebuildsCoalesced','geomMean',
+   'writeMean','totalMean','benchGeomUs','benchWriteMs','echoesDetected','echoesIgnored',
+   'echoesCausedRebuild','echoLagMean','liveGap','connect','neck','state'];
+ onmessage = (e) => {
+   const m = e.data.pluginMessage; if (!m) return;
+   for (const k of KEYS) if (m[k] !== undefined && $('v_' + k)) $('v_' + k).textContent = m[k];
+   if (m.burstP90 !== undefined) $('v_p9095').textContent = m.burstP90 + ' / ' + m.burstP95;
+   if (m.fusion !== undefined) $('v_fs').textContent = m.fusion.toFixed(2) + ' / ' + m.spread.toFixed(2);
+   if (m.status) {
+     const s = $('v_status'); s.textContent = m.status;
+     const ok = m.status.indexOf('FAILED') < 0 && m.status.indexOf('ERROR') < 0;
+     s.style.background = ok ? '#efe' : '#fee'; s.style.color = ok ? '#060' : '#900';
+   }
+   if (m.err) { const s = $('v_status'); s.textContent = 'ERROR: ' + m.err; s.style.background='#fee'; s.style.color='#900'; }
  };
 </script>

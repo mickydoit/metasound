@@ -17,7 +17,9 @@ export function defaultParams() {
   return {
     attraction: 0.55,   // connect when gap < attraction * (rA + rB)
     hysteresis: 0.25,   // disconnect threshold sits this much further out
-    fusion: 0.85,       // bone radius as a fraction of lobe radius
+    fusion: 1.0,        // connection breadth: bone radius as a fraction of lobe radius
+    spread: 0.6,        // join flow: 1 = straight hull, lower = concave waist
+    handleRate: 2.4,
     minNeck: 6,         // world units; below this a link is refused
     taperOnApproach: false,  // shrink fusion as lobes separate
   };
