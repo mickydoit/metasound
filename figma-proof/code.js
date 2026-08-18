@@ -230,10 +230,16 @@ function bridgeSegmentsW(A, B, opts) {
            convex: { A: isConvex(A), B: isConvex(B) } };
 }
 
-// Outline of a single lobe, for drawing an unconnected warped lobe.
+// Outline of a single lobe.
+//
+// ccw MUST match the direction the bridge rings traverse. A bridge ring wraps
+// around the far side of BOTH its lobes, so under a nonzero fill an opposite
+// winding cancels: a lobe with exactly one link summed to zero and rendered as
+// a hole, while lobes with two or more links survived. Winding consistency is
+// load-bearing here, not cosmetic — see test/winding.test.js.
 function lobeOutline(l) {
   const segs = [['M', ...lobePt(l, 0)]];
-  warpArc(segs, l, 0, TAU_, false, Math.max(12, Math.ceil(TAU_ / 0.3)));
+  warpArc(segs, l, 0, TAU_, true, Math.max(12, Math.ceil(TAU_ / 0.3)));
   return segs;
 }
 

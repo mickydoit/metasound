@@ -2,36 +2,39 @@
 <style>
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; }
-  body { display:grid; grid-template-columns: 1fr 350px; height:100vh;
+  body { display:grid; grid-template-columns: 1fr 356px; height:100vh;
          font:13px/1.45 ui-sans-serif, system-ui, sans-serif; background:#f2efe9; color:#111; }
   #stage { position:relative; overflow:hidden; min-width:0; }
   #cv { position:absolute; inset:0; width:100%; height:100%; display:block; }
   aside { padding:14px 16px; overflow-y:auto; background:#fff; border-left:1px solid #0002; }
   h4 { margin:18px 0 6px; font-size:10px; letter-spacing:.1em; text-transform:uppercase; opacity:.5; }
   h4:first-of-type { margin-top:0; }
-  .row { margin:10px 0; }
+  h4 em { float:right; font:11px ui-monospace,monospace; font-style:normal; opacity:1;
+          text-transform:none; letter-spacing:0; color:#e6007a; }
+  .row { margin:9px 0; }
   .row > span { display:block; font-size:12px; margin-bottom:2px; }
   .row b { float:right; font:11px ui-monospace,monospace; font-weight:600; }
   input[type=range] { width:100%; margin:0; }
+  input[type=range]:disabled { opacity:.35; }
   .chk { display:flex; gap:7px; align-items:center; margin:5px 0; font-size:12px; }
   .seg { display:flex; margin:6px 0 2px; }
   .seg button { flex:1; padding:6px 0; font:12px inherit; border:1px solid #ccc;
                 background:#f6f6f6; cursor:pointer; }
   .seg button.on { background:#111; color:#fff; border-color:#111; }
+  .seg button.on.forbidden { background:#c0392b; border-color:#c0392b; }
   .act { width:100%; padding:7px; margin:4px 0; font:inherit; cursor:pointer; }
   .half { display:flex; gap:6px; }
-  .half .act { margin:4px 0; }
-  #linklist { max-height:190px; overflow-y:auto; border:1px solid #eee; border-radius:4px;
+  .box { border:1px solid #eee; border-radius:5px; padding:8px 10px; margin-top:4px; }
+  .box.off { opacity:.4; pointer-events:none; }
+  #linklist { max-height:150px; overflow-y:auto; border:1px solid #eee; border-radius:4px;
               padding:4px; margin-top:4px; }
-  .lrow { display:flex; align-items:center; gap:5px; font:11px ui-monospace,monospace;
-          padding:2px 3px; }
-  .lrow > span { width:52px; }
+  .lrow { display:flex; align-items:center; gap:5px; font:11px ui-monospace,monospace; padding:2px 3px; }
+  .lrow.sel { background:#ffe8f4; border-radius:3px; }
+  .lrow > span { width:50px; cursor:pointer; }
   .lrow button { flex:1; padding:2px 4px; font:10px ui-monospace,monospace; cursor:pointer;
                  border:1px solid #ccc; background:#f6f6f6; border-radius:3px; }
   .lrow button.forced { background:#111; color:#fff; border-color:#111; }
   .lrow button.forbidden { background:#fdd; color:#900; border-color:#e0a0a0; }
-  .lrow input { width:52px; font:10px ui-monospace,monospace; padding:2px; }
-  .lrow .del { flex:0 0 20px; }
   pre { font:10.5px/1.55 ui-monospace,monospace; white-space:pre-wrap; opacity:.75; margin:12px 0 0; }
   #err { display:none; padding:8px 10px; margin-bottom:10px; border-radius:4px;
          background:#fee; color:#900; font:11px ui-monospace,monospace; }
@@ -41,7 +44,7 @@
 <aside>
   <div id="err"></div>
 
-  <h4>geometry</h4>
+  <h4>defaults / whole system</h4>
   <div class="row"><span>spread (join flow) <b id="o_spread">0.60</b></span>
     <input type="range" id="s_spread" min="0.15" max="1" step="0.01" value="0.6"></div>
   <div class="row"><span>fusion (breadth) <b id="o_fusion">1.00</b></span>
@@ -51,34 +54,62 @@
   <div class="row"><span>handle rate <b id="o_handleRate">2.40</b></span>
     <input type="range" id="s_handleRate" min="0.3" max="5" step="0.05" value="2.4"></div>
 
-  <h4>lobe shape (warp)</h4>
+  <h4>stamp warp on every lobe</h4>
   <div class="row"><span>warp amount <b id="o_warp">0.00</b></span>
     <input type="range" id="s_warp" min="0" max="0.45" step="0.005" value="0"></div>
   <div class="row"><span>warp order <b id="o_order">3</b></span>
     <input type="range" id="s_order" min="2" max="6" step="1" value="3"></div>
   <div class="row"><span>phase spread <b id="o_phaseSpread">1.10</b></span>
     <input type="range" id="s_phaseSpread" min="0" max="3.14" step="0.01" value="1.1"></div>
+  <p class="hint">These write to all lobes at once. Per-lobe values below override them
+     and are not reflected back here.</p>
 
-  <h4>selected lobe <b id="o_sel" style="float:right;font:11px ui-monospace,monospace">none</b></h4>
-  <div class="row"><span>radius <b id="o_selR">—</b></span>
-    <input type="range" id="s_selR" min="12" max="220" step="1" value="80"></div>
-  <div class="row"><span>phase offset <b id="o_selPhase">0.00</b></span>
-    <input type="range" id="s_selPhase" min="0" max="6.28" step="0.01" value="0"></div>
-  <div class="half">
-    <button class="act" id="a_addLobe">Add lobe</button>
-    <button class="act" id="a_delLobe">Delete lobe</button>
+  <h4>selected lobe <em id="o_sel">none</em></h4>
+  <div class="box off" id="lobebox">
+    <div class="row"><span>radius <b id="o_selR">—</b></span>
+      <input type="range" id="s_selR" min="12" max="220" step="1" value="80"></div>
+    <div class="row"><span>warp amount <b id="o_selAmp">0.00</b></span>
+      <input type="range" id="s_selAmp" min="0" max="0.6" step="0.005" value="0"></div>
+    <div class="row"><span>warp order <b id="o_selOrder">3</b></span>
+      <input type="range" id="s_selOrder" min="2" max="8" step="1" value="3"></div>
+    <div class="row"><span>warp phase <b id="o_selPhase">0.00</b></span>
+      <input type="range" id="s_selPhase" min="0" max="6.28" step="0.01" value="0"></div>
+    <div class="half">
+      <button class="act" id="a_delLobe">Delete lobe</button>
+      <button class="act" id="a_resetWarp">Clear warp</button>
+    </div>
   </div>
+  <button class="act" id="a_addLobe">Add lobe</button>
   <p class="hint">Click empty space to add · click a lobe to select · scroll over a lobe to resize ·
-     shift-click a second lobe to toggle a link · Delete key removes selection.</p>
+     shift-click a second lobe to toggle a link · click the bridge between two lobes to select
+     that link · Delete key removes the selection.</p>
 
-  <h4>links <b id="o_linkCount" style="float:right;font:11px ui-monospace,monospace">0</b></h4>
-  <div class="half">
-    <button class="act" id="a_autolink">Auto-link in reach</button>
-    <button class="act" id="a_clearlinks">Clear links</button>
+  <h4>selected link <em id="o_selLink">none</em></h4>
+  <div class="box off" id="linkbox">
+    <div class="seg" id="linkmode">
+      <button data-m="auto">Auto</button>
+      <button data-m="forced">Forced</button>
+      <button data-m="forbidden">Forbidden</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="c_lkSpread"> override spread</label>
+    <div class="row"><span>link spread <b id="o_lkSpread">—</b></span>
+      <input type="range" id="s_lkSpread" min="0.15" max="1" step="0.01" value="0.6" disabled></div>
+    <label class="chk"><input type="checkbox" id="c_lkFusion"> override fusion</label>
+    <div class="row"><span>link fusion <b id="o_lkFusion">—</b></span>
+      <input type="range" id="s_lkFusion" min="0.2" max="1" step="0.01" value="1" disabled></div>
+    <button class="act" id="a_delLink">Delete link</button>
   </div>
+
+  <h4>links <em id="o_linkCount">0</em></h4>
+  <div class="half">
+    <button class="act" id="a_autotree">Link neighbours</button>
+    <button class="act" id="a_autoall">Link all in reach</button>
+  </div>
+  <button class="act" id="a_clearlinks">Clear links</button>
+  <p class="hint">Neighbours builds a spanning tree — each lobe joins its nearest
+     reachable lobe, giving chains and branches. All-in-reach connects every pair,
+     which on a tight group is a complete graph and reads as a tangle.</p>
   <div id="linklist"></div>
-  <p class="hint">Click a mode to cycle auto → forced → forbidden. Spread field overrides the
-     global value; leave blank to follow it.</p>
 
   <h4>debug</h4>
   <label class="chk"><input type="checkbox" id="d_silhouette" checked> final silhouette</label>
@@ -99,4 +130,4 @@
 
   <pre id="readout"></pre>
 </aside>
-<script type="module" src="./js/play.js?v=2"></script>
+<script type="module" src="./js/play.js?v=3"></script>

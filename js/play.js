@@ -1,12 +1,12 @@
-// Multi-lobe playground. Exposes the EXISTING geometry — bridge-core.js is
-// untouched. N lobes is a superset of the two-lobe case, not a separate path:
-// the reference preset is simply N=2.
+// Multi-lobe playground over the existing geometry. bridge-core.js is shared
+// with the SVG renderer and the Figma plugin and is not modified here.
 //
-// Controls are static markup in index.html; this file only wires them, so a
-// throw here cannot leave the panel empty. The link list is the one injected
-// region, and it is isolated so a failure there cannot take the panel with it.
+// State lives where it is edited: warp on the lobe, spread/fusion overrides on
+// the link. The panel's global sliders are STAMPS that write to every lobe,
+// not a parallel source of truth — per-lobe edits would otherwise be silently
+// overwritten by a slider nobody touched.
 
-import { bridgeSegmentsW, lobeOutline, isConvex } from './bridge-core.js?v=6';
+import { bridgeSegmentsW, lobeOutline, isConvex } from './bridge-core.js?v=7';
 
 const errEl = document.getElementById('err');
 const fail = (m) => { errEl.style.display = 'block'; errEl.textContent = String(m); };
@@ -19,19 +19,24 @@ const P = { spread: 0.6, fusion: 1.0, attraction: 0.55, handleRate: 2.4,
 const D = { silhouette: true, circles: true, base: false, centres: false, attach: true,
             handles: false, axis: false, labels: true, invert: false };
 
-let lobes = [], links = [], sel = null, seq = 0;
-const nextId = () => String.fromCharCode(65 + (seq++ % 26)) + (seq > 26 ? Math.floor(seq / 26) : '');
-const mk = (x, y, r) => ({ id: nextId(), x, y, r, phase: 0 });
+let lobes = [], links = [], selLobe = null, selLink = null, seq = 0;
+const nextId = () => String.fromCharCode(65 + (seq++ % 26));
+const mk = (x, y, r) => ({ id: nextId(), x, y, r, amp: P.warp, order: P.order, phase: 0 });
 const byId = (id) => lobes.find((l) => l.id === id);
+const findLink = (a, b) => links.find((k) => (k.a === a && k.b === b) || (k.a === b && k.b === a));
+// warp is per-lobe; this is just the shape the geometry expects
+const shaped = (l) => ({ x: l.x, y: l.y, r: l.r, warp: { amp: l.amp, order: l.order, phase: l.phase } });
+const attachedTo = (l, f) => ({ x: l.x, y: l.y, r: l.r * f,
+                                warp: { amp: l.amp, order: l.order, phase: l.phase } });
 
 // ── presets ──────────────────────────────────────────────────────────
-function setComposition(ls, mode = 'auto', autolink = true) {
+function setComposition(ls, autolink = true) {
   seq = 0;
   lobes = ls.map(([x, y, r]) => mk(x, y, r));
   links = [];
-  if (autolink) autolink_(mode);
-  sel = null;
-  rebuildLinkList(); syncSelected(); draw();
+  if (autolink) autolink_();
+  selLobe = selLink = null;
+  refresh();
 }
 const PRESETS = {
   reference: () => setComposition([[-140, 0, 110], [140, 0, 85]]),
@@ -39,41 +44,52 @@ const PRESETS = {
                                [140, 10, 58], [240, 80, 32], [330, 20, 48]]),
   cluster: () => setComposition([[0, -110, 86], [-120, 70, 72], [120, 65, 66], [250, -60, 30]]),
   random: () => {
-    const n = 4 + Math.floor(Math.random() * 5);
-    const ls = [];
-    for (let i = 0; i < n; i++) {
+    const n = 4 + Math.floor(Math.random() * 5), ls = [];
+    for (let i = 0; i < n; i++)
       ls.push([-320 + Math.random() * 640, -200 + Math.random() * 400, 26 + Math.random() * 90]);
-    }
     setComposition(ls);
   },
 };
 
-// Links are EXPLICIT entries, never implied by distance alone — that is what
-// lets two lobes sit close together and deliberately not connect. Auto-link is
-// a convenience for seeding the graph, not the connection rule.
-function autolink_(mode = 'auto') {
-  for (let i = 0; i < lobes.length; i++) {
-    for (let j = i + 1; j < lobes.length; j++) {
-      const a = lobes[i], b = lobes[j];
-      const gap = Math.hypot(b.x - a.x, b.y - a.y) - a.r - b.r;
-      if (gap <= P.attraction * (a.r + b.r) && !findLink(a.id, b.id)) {
-        links.push({ a: a.id, b: b.id, mode, spread: null });
+// Links are EXPLICIT. Auto-link only SEEDS the graph from proximity; it is not
+// the connection rule, which is what lets two lobes sit close and stay apart.
+const surfaceGap = (a, b) => Math.hypot(b.x - a.x, b.y - a.y) - a.r - b.r;
+const inReach = (a, b) => surfaceGap(a, b) <= P.attraction * (a.r + b.r);
+const addLink = (a, b) => {
+  if (!findLink(a.id, b.id)) links.push({ a: a.id, b: b.id, mode: 'auto', spread: null, fusion: null });
+};
+
+// Spanning tree over reachable pairs (Prim, weighted by surface gap).
+//
+// Linking EVERY pair in reach is quadratic: seven lobes sitting close together
+// produce twenty-one straight bridges spanning the whole group, which renders
+// as a tangle rather than a chain. A tree gives n-1 links and follows the
+// arrangement, so a row of lobes becomes a chain and a cluster becomes a branch.
+function autolinkTree() {
+  if (lobes.length < 2) return;
+  const inTree = new Set([lobes[0].id]);
+  while (inTree.size < lobes.length) {
+    let best = null, bestGap = Infinity;
+    for (const a of lobes) {
+      if (!inTree.has(a.id)) continue;
+      for (const b of lobes) {
+        if (inTree.has(b.id)) continue;
+        const g = surfaceGap(a, b);
+        if (g < bestGap && inReach(a, b)) { bestGap = g; best = [a, b]; }
       }
     }
+    if (!best) break;                          // remainder is out of reach: a forest
+    addLink(best[0], best[1]);
+    inTree.add(best[1].id);
   }
 }
-const findLink = (a, b) => links.find((k) => (k.a === a && k.b === b) || (k.a === b && k.b === a));
-
-// ── geometry resolution ──────────────────────────────────────────────
-function warpOf(l, i) {
-  return P.warp === 0 ? { amp: 0, order: P.order, phase: 0 }
-    : { amp: P.warp, order: P.order, phase: i * P.phaseSpread + (l.phase || 0) };
+function autolinkAll() {
+  for (let i = 0; i < lobes.length; i++) for (let j = i + 1; j < lobes.length; j++)
+    if (inReach(lobes[i], lobes[j])) addLink(lobes[i], lobes[j]);
 }
-const shaped = (l, i) => ({ x: l.x, y: l.y, r: l.r, warp: warpOf(l, i) });
-const attached = (l, i) => ({ x: l.x, y: l.y, r: l.r * P.fusion, warp: warpOf(l, i) });
+const autolink_ = autolinkTree;
 
 function resolve() {
-  const idx = new Map(lobes.map((l, i) => [l.id, i]));
   return links.map((k) => {
     const a = byId(k.a), b = byId(k.b);
     if (!a || !b) return null;
@@ -85,12 +101,13 @@ function resolve() {
     else if (gap <= reach) { on = true; why = 'in reach'; }
     else { on = false; why = 'out of reach'; }
     let br = null, note = '';
+    const f = k.fusion ?? P.fusion, sp = k.spread ?? P.spread;
     if (on) {
-      br = bridgeSegmentsW(attached(a, idx.get(a.id)), attached(b, idx.get(b.id)),
-                           { spread: k.spread ?? P.spread, handleRate: P.handleRate });
-      if (!br) { on = false; note = 'contained — no bridge'; }
+      br = bridgeSegmentsW(attachedTo(a, f), attachedTo(b, f),
+                           { spread: sp, handleRate: P.handleRate });
+      if (!br) { on = false; note = 'contained'; }
     }
-    return { k, a, b, ia: idx.get(a.id), ib: idx.get(b.id), on, why, gap, reach, br, note };
+    return { k, a, b, on, why, gap, reach, br, note, f, sp };
   }).filter(Boolean);
 }
 
@@ -129,10 +146,9 @@ function draw() {
   ctx.translate(o.ox, o.oy);
 
   const R = resolve();
-
   if (D.silhouette) {
     const p = new Path2D();
-    lobes.forEach((l, i) => pathFrom(p, lobeOutline(shaped(l, i))));
+    for (const l of lobes) pathFrom(p, lobeOutline(shaped(l)));
     for (const r of R) if (r.on && r.br) pathFrom(p, r.br.segs);
     ctx.fillStyle = ink;
     ctx.fill(p, 'nonzero');
@@ -143,45 +159,46 @@ function draw() {
   ctx.font = '11px ui-monospace, monospace';
 
   if (D.axis) {
-    ctx.strokeStyle = 'rgba(120,120,120,.7)'; ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = 'rgba(120,120,120,.6)'; ctx.setLineDash([6, 4]);
     for (const r of R) {
       if (!r.on) continue;
       const dx = r.b.x - r.a.x, dy = r.b.y - r.a.y, len = Math.hypot(dx, dy) || 1;
       ctx.beginPath();
-      ctx.moveTo(r.a.x - dx / len * 200, r.a.y - dy / len * 200);
-      ctx.lineTo(r.b.x + dx / len * 200, r.b.y + dy / len * 200);
+      ctx.moveTo(r.a.x - dx / len * 150, r.a.y - dy / len * 150);
+      ctx.lineTo(r.b.x + dx / len * 150, r.b.y + dy / len * 150);
       ctx.stroke();
     }
     ctx.setLineDash([]);
   }
   if (D.base) {
-    ctx.strokeStyle = 'rgba(150,150,150,.8)'; ctx.setLineDash([2, 4]);
+    ctx.strokeStyle = 'rgba(150,150,150,.75)'; ctx.setLineDash([2, 4]);
     for (const l of lobes) { ctx.beginPath(); ctx.arc(l.x, l.y, l.r, 0, Math.PI * 2); ctx.stroke(); }
     ctx.setLineDash([]);
   }
-  if (D.circles) lobes.forEach((l, i) => {
-    ctx.strokeStyle = l === sel ? '#e6007a' : l === hover ? '#ff3b6b' : acc;
-    ctx.lineWidth = l === sel ? 2 : 1;
-    ctx.setLineDash(l === sel || l === hover ? [] : [4, 3]);
-    ctx.stroke(pathFrom(new Path2D(), lobeOutline(shaped(l, i))));
+  if (D.circles) for (const l of lobes) {
+    ctx.strokeStyle = l === selLobe ? '#e6007a' : l === hover ? '#ff3b6b' : acc;
+    ctx.lineWidth = l === selLobe ? 2 : 1;
+    ctx.setLineDash(l === selLobe || l === hover ? [] : [4, 3]);
+    ctx.stroke(pathFrom(new Path2D(), lobeOutline(shaped(l))));
     ctx.setLineDash([]); ctx.lineWidth = 1;
-    if (P.fusion < 0.999) {
-      ctx.strokeStyle = 'rgba(10,110,189,.3)'; ctx.setLineDash([2, 3]);
-      ctx.stroke(pathFrom(new Path2D(), lobeOutline(attached(l, i))));
-      ctx.setLineDash([]);
+    if (D.labels) {
+      ctx.fillStyle = acc;
+      ctx.fillText(`${l.id} r${l.r.toFixed(0)}${l.amp ? ' w' + l.amp.toFixed(2) : ''}`, l.x + 6, l.y - 8);
     }
-    if (D.labels) { ctx.fillStyle = acc; ctx.fillText(`${l.id} r${l.r.toFixed(0)}`, l.x + 6, l.y - 8); }
-  });
+  }
   if (D.centres) for (const l of lobes) {
     ctx.fillStyle = '#ff3b6b';
     ctx.beginPath(); ctx.arc(l.x, l.y, 3, 0, Math.PI * 2); ctx.fill();
   }
   for (const r of R) {
-    if (D.labels) {
-      ctx.strokeStyle = r.k.mode === 'forbidden' ? '#c0392b' : r.on ? '#1a9e4b' : '#aaa';
+    const isSel = r.k === selLink;
+    if (D.labels || isSel) {
+      ctx.strokeStyle = isSel ? '#e6007a'
+        : r.k.mode === 'forbidden' ? '#c0392b' : r.on ? '#1a9e4b' : '#aaa';
+      ctx.lineWidth = isSel ? 2.5 : 1;
       ctx.setLineDash(r.on ? [] : [3, 4]);
       ctx.beginPath(); ctx.moveTo(r.a.x, r.a.y); ctx.lineTo(r.b.x, r.b.y); ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash([]); ctx.lineWidth = 1;
     }
     if (!r.on || !r.br) continue;
     for (const S of r.br.sides) {
@@ -193,7 +210,7 @@ function draw() {
         ctx.stroke();
       }
       if (D.attach) {
-        ctx.fillStyle = '#ff3b6b';
+        ctx.fillStyle = isSel ? '#e6007a' : '#ff3b6b';
         for (const q of [S.p0, S.p1]) { ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, Math.PI * 2); ctx.fill(); }
       }
     }
@@ -201,157 +218,230 @@ function draw() {
   ctx.restore();
 
   const on = R.filter((r) => r.on).length;
-  const nonConvex = lobes.filter((l, i) => !isConvex(shaped(l, i))).length;
+  const nc = lobes.filter((l) => !isConvex(shaped(l))).length;
   document.getElementById('readout').textContent =
-    `lobes      ${lobes.length}\n`
-    + `links      ${links.length}  (${on} active)\n`
-    + `spread     ${P.spread.toFixed(2)}   fusion ${P.fusion.toFixed(2)}\n`
-    + `warp       ${P.warp.toFixed(3)}  order ${P.order}`
-    + `  convex cap ${(1 / (P.order * P.order - 1)).toFixed(3)}\n`
-    + `concave    ${nonConvex} of ${lobes.length} lobes past the cap\n`
-    + R.map((r) => `${(r.a.id + '-' + r.b.id).padEnd(6)} ${r.on ? 'ON ' : 'off'} `
+    `lobes      ${lobes.length}   links ${links.length} (${on} active)\n`
+    + `warped     ${lobes.filter((l) => l.amp > 0).length} of ${lobes.length}`
+    + `   past convex cap: ${nc}\n`
+    + R.map((r) => `${(r.a.id + '-' + r.b.id).padEnd(5)} ${r.on ? 'ON ' : 'off'} `
         + `${r.k.mode.padEnd(9)} gap ${r.gap.toFixed(0).padStart(5)}`
-        + (r.on ? ` neck ${r.br.neck.toFixed(0)}` : '') + (r.note ? ' ' + r.note : '')).join('\n');
+        + ` sp ${r.sp.toFixed(2)}${r.k.spread != null ? '*' : ' '}`
+        + ` fu ${r.f.toFixed(2)}${r.k.fusion != null ? '*' : ' '}`
+        + (r.on ? ` neck ${r.br.neck.toFixed(0)}` : '') + (r.note ? ' ' + r.note : '')).join('\n')
+    + '\n\n* = per-link override';
   document.getElementById('o_linkCount').textContent = String(links.length);
 }
 
-// ── interaction ──────────────────────────────────────────────────────
-const hit = (mx, my) => {
+// ── hit testing ──────────────────────────────────────────────────────
+const hitLobe = (mx, my) => {
   const [x, y] = toWorld(mx, my);
   let best = null, bd = Infinity;
   for (const l of lobes) {
     const d = Math.hypot(l.x - x, l.y - y);
-    if (d <= l.r * (1 + P.warp) && d < bd) { bd = d; best = l; }
+    if (d <= l.r * (1 + l.amp) && d < bd) { bd = d; best = l; }
   }
   return best;
 };
+// A link is picked by clicking near the segment between its two lobe centres —
+// in practice, on the bridge itself, since lobes are tested first.
+const hitLink = (mx, my) => {
+  const [x, y] = toWorld(mx, my);
+  let best = null, bd = 14;
+  for (const k of links) {
+    const a = byId(k.a), b = byId(k.b);
+    if (!a || !b) continue;
+    const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy || 1;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2));
+    const d = Math.hypot(x - (a.x + t * vx), y - (a.y + t * vy));
+    if (d < bd) { bd = d; best = k; }
+  }
+  return best;
+};
+
 cv.addEventListener('pointerdown', (e) => {
-  const l = hit(e.offsetX, e.offsetY);
   const [x, y] = toWorld(e.offsetX, e.offsetY);
-  if (!l) {                                   // empty space adds a lobe
-    const n = mk(x, y, 60);
-    lobes.push(n); sel = n;
-    rebuildLinkList(); syncSelected(); draw();
+  const l = hitLobe(e.offsetX, e.offsetY);
+  if (l) {
+    if (e.shiftKey && selLobe && selLobe !== l) {
+      const ex = findLink(selLobe.id, l.id);
+      if (ex) links.splice(links.indexOf(ex), 1);
+      else links.push({ a: selLobe.id, b: l.id, mode: 'auto', spread: null, fusion: null });
+      refresh();
+      return;
+    }
+    selLobe = l; selLink = null;
+    drag = { l, dx: l.x - x, dy: l.y - y };
+    cv.setPointerCapture(e.pointerId);
+    refresh();
     return;
   }
-  if (e.shiftKey && sel && sel !== l) {       // toggle a link with the selection
-    const ex = findLink(sel.id, l.id);
-    if (ex) links.splice(links.indexOf(ex), 1);
-    else links.push({ a: sel.id, b: l.id, mode: 'auto', spread: null });
-    rebuildLinkList(); draw();
-    return;
-  }
-  sel = l; syncSelected();
-  drag = { l, dx: l.x - x, dy: l.y - y };
-  cv.setPointerCapture(e.pointerId);
-  draw();
+  const k = hitLink(e.offsetX, e.offsetY);
+  if (k) { selLink = k; selLobe = null; refresh(); return; }
+  const n = mk(x, y, 60);
+  lobes.push(n); selLobe = n; selLink = null;
+  refresh();
 });
 cv.addEventListener('pointermove', (e) => {
   const prev = hover;
-  hover = drag ? drag.l : hit(e.offsetX, e.offsetY);
+  hover = drag ? drag.l : hitLobe(e.offsetX, e.offsetY);
   if (drag) {
     const [x, y] = toWorld(e.offsetX, e.offsetY);
     drag.l.x = x + drag.dx; drag.l.y = y + drag.dy;
     draw();
   } else if (prev !== hover) draw();
-  cv.style.cursor = hover ? 'grab' : 'crosshair';
+  cv.style.cursor = hover ? 'grab' : (hitLink(e.offsetX, e.offsetY) ? 'pointer' : 'crosshair');
 });
 addEventListener('pointerup', () => { drag = null; draw(); });
 cv.addEventListener('wheel', (e) => {
-  const l = hit(e.offsetX, e.offsetY); if (!l) return;
+  const l = hitLobe(e.offsetX, e.offsetY); if (!l) return;
   e.preventDefault();
   l.r = Math.max(12, Math.min(220, l.r * (e.deltaY < 0 ? 1.05 : 1 / 1.05)));
-  if (l === sel) syncSelected();
-  draw();
+  refresh();
 }, { passive: false });
 addEventListener('keydown', (e) => {
-  if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { deleteSel(); e.preventDefault(); }
+  if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+  if (selLobe) { delLobe(); e.preventDefault(); }
+  else if (selLink) { delLink(); e.preventDefault(); }
 });
 
-function deleteSel() {
-  if (!sel) return;
-  links = links.filter((k) => k.a !== sel.id && k.b !== sel.id);
-  lobes = lobes.filter((l) => l !== sel);
-  sel = null;
-  rebuildLinkList(); syncSelected(); draw();
+function delLobe() {
+  if (!selLobe) return;
+  links = links.filter((k) => k.a !== selLobe.id && k.b !== selLobe.id);
+  lobes = lobes.filter((l) => l !== selLobe);
+  selLobe = null; refresh();
+}
+function delLink() {
+  if (!selLink) return;
+  links.splice(links.indexOf(selLink), 1);
+  selLink = null; refresh();
 }
 
-// ── panel wiring ─────────────────────────────────────────────────────
+// ── panel ────────────────────────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
-const FMT = { spread: 2, fusion: 2, attraction: 2, handleRate: 2, warp: 3, order: 0, phaseSpread: 2 };
-for (const k of Object.keys(FMT)) {
+const GLOBALS = { spread: 2, fusion: 2, attraction: 2, handleRate: 2, warp: 3, order: 0, phaseSpread: 2 };
+const STAMPS = new Set(['warp', 'order', 'phaseSpread']);
+for (const k of Object.keys(GLOBALS)) {
   const el = $('s_' + k), out = $('o_' + k);
-  if (!el || !out) continue;
-  el.value = P[k]; out.textContent = P[k].toFixed(FMT[k]);
+  el.value = P[k]; out.textContent = P[k].toFixed(GLOBALS[k]);
   el.addEventListener('input', () => {
-    P[k] = +el.value; out.textContent = P[k].toFixed(FMT[k]); draw();
+    P[k] = +el.value; out.textContent = P[k].toFixed(GLOBALS[k]);
+    if (STAMPS.has(k)) {                       // write through to every lobe
+      lobes.forEach((l, i) => {
+        if (k === 'warp') l.amp = P.warp;
+        if (k === 'order') l.order = P.order;
+        if (k === 'phaseSpread') l.phase = i * P.phaseSpread;
+      });
+    }
+    refresh();
   });
 }
-function syncSelected() {
-  $('o_sel').textContent = sel ? sel.id : 'none';
-  $('o_selR').textContent = sel ? Math.round(sel.r) : '—';
-  $('o_selPhase').textContent = sel ? (sel.phase || 0).toFixed(2) : '0.00';
-  $('s_selR').value = sel ? sel.r : 80;
-  $('s_selPhase').value = sel ? (sel.phase || 0) : 0;
-  $('s_selR').disabled = !sel;
-  $('s_selPhase').disabled = !sel;
+
+const LOBE_CTRL = [['selR', 'r', 0], ['selAmp', 'amp', 3], ['selOrder', 'order', 0], ['selPhase', 'phase', 2]];
+for (const [id, prop, dp] of LOBE_CTRL) {
+  $('s_' + id).addEventListener('input', (e) => {
+    if (!selLobe) return;
+    selLobe[prop] = +e.target.value;
+    $('o_' + id).textContent = dp ? selLobe[prop].toFixed(dp) : Math.round(selLobe[prop]);
+    draw();
+  });
 }
-$('s_selR').addEventListener('input', (e) => {
-  if (!sel) return;
-  sel.r = +e.target.value; $('o_selR').textContent = Math.round(sel.r); draw();
-});
-$('s_selPhase').addEventListener('input', (e) => {
-  if (!sel) return;
-  sel.phase = +e.target.value; $('o_selPhase').textContent = sel.phase.toFixed(2); draw();
-});
 $('a_addLobe').addEventListener('click', () => {
   const n = mk((Math.random() - 0.5) * 300, (Math.random() - 0.5) * 200, 60);
-  lobes.push(n); sel = n; rebuildLinkList(); syncSelected(); draw();
+  lobes.push(n); selLobe = n; selLink = null; refresh();
 });
-$('a_delLobe').addEventListener('click', deleteSel);
-$('a_autolink').addEventListener('click', () => { autolink_(); rebuildLinkList(); draw(); });
-$('a_clearlinks').addEventListener('click', () => { links = []; rebuildLinkList(); draw(); });
-$('a_reset').addEventListener('click', PRESETS.reference);
-$('a_chain').addEventListener('click', PRESETS.chain);
-$('a_cluster').addEventListener('click', PRESETS.cluster);
-$('a_random').addEventListener('click', PRESETS.random);
+$('a_delLobe').addEventListener('click', delLobe);
+$('a_resetWarp').addEventListener('click', () => {
+  if (!selLobe) return;
+  selLobe.amp = 0; selLobe.phase = 0; refresh();
+});
+
+for (const b of $('linkmode').querySelectorAll('button')) {
+  b.addEventListener('click', () => {
+    if (!selLink) return;
+    selLink.mode = b.dataset.m; refresh();
+  });
+}
+for (const [cb, sl, prop, dp] of [['c_lkSpread', 's_lkSpread', 'spread', 2],
+                                  ['c_lkFusion', 's_lkFusion', 'fusion', 2]]) {
+  $(cb).addEventListener('change', (e) => {
+    if (!selLink) return;
+    selLink[prop] = e.target.checked ? (selLink[prop] ?? P[prop]) : null;
+    refresh();
+  });
+  $(sl).addEventListener('input', (e) => {
+    if (!selLink) return;
+    selLink[prop] = +e.target.value;
+    $('o_lk' + prop[0].toUpperCase() + prop.slice(1)).textContent = (+e.target.value).toFixed(dp);
+    draw();
+  });
+}
+$('a_delLink').addEventListener('click', delLink);
+$('a_autotree').addEventListener('click', () => { autolinkTree(); refresh(); });
+$('a_autoall').addEventListener('click', () => { autolinkAll(); refresh(); });
+$('a_clearlinks').addEventListener('click', () => { links = []; selLink = null; refresh(); });
+for (const [id, fn] of [['a_reset', 'reference'], ['a_chain', 'chain'],
+                        ['a_cluster', 'cluster'], ['a_random', 'random']])
+  $(id).addEventListener('click', PRESETS[fn]);
 for (const k of Object.keys(D)) {
   const el = $('d_' + k); if (!el) continue;
   el.checked = D[k];
   el.addEventListener('change', () => { D[k] = el.checked; draw(); });
 }
 
-// The link list is the only injected region. Delegated events mean it never
-// needs rebinding, and a failure here cannot take the static panel with it.
+function syncPanels() {
+  $('lobebox').classList.toggle('off', !selLobe);
+  $('o_sel').textContent = selLobe ? selLobe.id : 'none';
+  if (selLobe) {
+    $('s_selR').value = selLobe.r;      $('o_selR').textContent = Math.round(selLobe.r);
+    $('s_selAmp').value = selLobe.amp;  $('o_selAmp').textContent = selLobe.amp.toFixed(3);
+    $('s_selOrder').value = selLobe.order; $('o_selOrder').textContent = selLobe.order;
+    $('s_selPhase').value = selLobe.phase; $('o_selPhase').textContent = selLobe.phase.toFixed(2);
+  }
+  $('linkbox').classList.toggle('off', !selLink);
+  $('o_selLink').textContent = selLink ? `${selLink.a}–${selLink.b}` : 'none';
+  if (selLink) {
+    for (const b of $('linkmode').querySelectorAll('button'))
+      b.classList.toggle('on', b.dataset.m === selLink.mode),
+      b.classList.toggle('forbidden', b.dataset.m === 'forbidden');
+    const setOv = (cb, sl, out, prop, dp) => {
+      const has = selLink[prop] != null;
+      $(cb).checked = has;
+      $(sl).disabled = !has;
+      const v = selLink[prop] ?? P[prop];
+      $(sl).value = v;
+      $(out).textContent = has ? v.toFixed(dp) : `${v.toFixed(dp)} (global)`;
+    };
+    setOv('c_lkSpread', 's_lkSpread', 'o_lkSpread', 'spread', 2);
+    setOv('c_lkFusion', 's_lkFusion', 'o_lkFusion', 'fusion', 2);
+  }
+}
+
+// The link list is the only injected region; a failure is surfaced, not silent.
 const listEl = $('linklist');
 function rebuildLinkList() {
   try {
     listEl.innerHTML = links.map((k, i) =>
-      `<div class="lrow"><span>${k.a}–${k.b}</span>`
+      `<div class="lrow${k === selLink ? ' sel' : ''}"><span data-pick="${i}">${k.a}–${k.b}</span>`
       + `<button data-mode="${i}" class="${k.mode}">${k.mode}</button>`
-      + `<input data-spread="${i}" type="number" min="0.15" max="1" step="0.01" `
-      + `placeholder="glob" value="${k.spread ?? ''}">`
-      + `<button class="del" data-del="${i}">×</button></div>`).join('')
+      + `<button data-del="${i}" style="flex:0 0 22px">×</button></div>`).join('')
       || '<div class="lrow"><span style="opacity:.5;width:auto">no links</span></div>';
   } catch (e) { fail('link list: ' + e.message); }
 }
 listEl.addEventListener('click', (e) => {
-  const m = e.target.dataset.mode, d = e.target.dataset.del;
-  if (m !== undefined) {
-    const k = links[+m];
+  const d = e.target.dataset;
+  if (d.mode !== undefined) {
+    const k = links[+d.mode];
     k.mode = MODES[(MODES.indexOf(k.mode) + 1) % MODES.length];
-    rebuildLinkList(); draw();
-  } else if (d !== undefined) {
-    links.splice(+d, 1); rebuildLinkList(); draw();
-  }
+  } else if (d.del !== undefined) {
+    if (links[+d.del] === selLink) selLink = null;
+    links.splice(+d.del, 1);
+  } else if (d.pick !== undefined) {
+    selLink = links[+d.pick]; selLobe = null;
+  } else return;
+  refresh();
 });
-listEl.addEventListener('input', (e) => {
-  const s = e.target.dataset.spread;
-  if (s === undefined) return;
-  const v = e.target.value.trim();
-  links[+s].spread = v === '' ? null : Math.max(0.15, Math.min(1, +v));
-  draw();
-});
+
+function refresh() { rebuildLinkList(); syncPanels(); draw(); }
 
 PRESETS.reference();
 fit();
