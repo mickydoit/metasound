@@ -40,9 +40,19 @@
   <div class="row"><span>fusion (breadth) <b id="o_fusion">1.00</b></span>
     <input type="range" id="s_fusion" min="0.2" max="1" step="0.01" value="1"></div>
   <div class="row"><span>attraction <b id="o_attraction">0.55</b></span>
-    <input type="range" id="s_attraction" min="0" max="2" step="0.01" value="0.55"></div>
+    <input type="range" id="s_attraction" min="0" max="6" step="0.01" value="0.55"></div>
   <div class="row"><span>handle rate <b id="o_handleRate">2.40</b></span>
     <input type="range" id="s_handleRate" min="0.3" max="5" step="0.05" value="2.4"></div>
+
+  <h4>lobe shape (warp)</h4>
+  <div class="row"><span>warp amount <b id="o_warp">0.00</b></span>
+    <input type="range" id="s_warp" min="0" max="0.45" step="0.005" value="0"></div>
+  <div class="row"><span>warp order (undulations) <b id="o_order">3</b></span>
+    <input type="range" id="s_order" min="2" max="6" step="1" value="3"></div>
+  <div class="row"><span>A phase <b id="o_phaseA">0.00</b></span>
+    <input type="range" id="s_phaseA" min="0" max="6.28" step="0.01" value="0"></div>
+  <div class="row"><span>B phase <b id="o_phaseB">1.10</b></span>
+    <input type="range" id="s_phaseB" min="0" max="6.28" step="0.01" value="1.1"></div>
 
   <h4>lobes</h4>
   <div class="row"><span>Lobe A radius <b id="o_rA">110</b></span>
@@ -59,7 +69,8 @@
 
   <h4>debug</h4>
   <label class="chk"><input type="checkbox" id="d_silhouette" checked> final silhouette</label>
-  <label class="chk"><input type="checkbox" id="d_circles" checked> source circles</label>
+  <label class="chk"><input type="checkbox" id="d_circles" checked> source outlines</label>
+  <label class="chk"><input type="checkbox" id="d_base"> base circle (pre-warp)</label>
   <label class="chk"><input type="checkbox" id="d_centres"> centre points</label>
   <label class="chk"><input type="checkbox" id="d_attach" checked> attachment points</label>
   <label class="chk"><input type="checkbox" id="d_handles" checked> bezier handles</label>

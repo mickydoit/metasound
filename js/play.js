@@ -2,7 +2,7 @@
 // to bridge-core.js. Every control is static HTML in index.html and this file
 // only wires it up, so a failure here cannot leave the panel empty.
 
-import { bridgeSegments } from './bridge-core.js?v=4';
+import { bridgeSegmentsW, lobeOutline, lobePt, isConvex } from './bridge-core.js?v=5';
 
 // Any error becomes visible rather than silently killing half the page.
 const errEl = document.getElementById('err');
@@ -14,13 +14,30 @@ addEventListener('error', (e) => fail('ERROR: ' + (e.message || e)));
 addEventListener('unhandledrejection', (e) => fail('PROMISE: ' + (e.reason && e.reason.message)));
 
 const REFERENCE = () => ({
-  A: { id: 'A', x: -140, y: 0, r: 110 },
-  B: { id: 'B', x: 140, y: 0, r: 85 },
+  A: { id: 'A', x: -140, y: 0, r: 110, warp: { amp: 0, order: 3, phase: 0 } },
+  B: { id: 'B', x: 140, y: 0, r: 85, warp: { amp: 0, order: 3, phase: 1.1 } },
 });
 
-const P = { spread: 0.6, fusion: 1.0, attraction: 0.55, handleRate: 2.4 };
-const D = { silhouette: true, circles: true, centres: false, attach: true,
+const P = { spread: 0.6, fusion: 1.0, attraction: 0.55, handleRate: 2.4,
+            warp: 0, order: 3, phaseA: 0, phaseB: 1.1 };
+const D = { silhouette: true, circles: true, base: false, centres: false, attach: true,
             handles: true, axis: false, labels: true, invert: false };
+
+// Warp lives on the lobe; the sliders are the single source for it.
+function applyWarp() {
+  lobes.A.warp = { amp: P.warp, order: P.order, phase: P.phaseA };
+  lobes.B.warp = { amp: P.warp, order: P.order, phase: P.phaseB };
+}
+// The lobe as the bridge sees it: radius scaled by fusion, same warp.
+const scaled = (l) => ({ x: l.x, y: l.y, r: l.r * P.fusion, warp: l.warp });
+function pathFromSegs(p, segs) {
+  for (const s of segs) {
+    if (s[0] === 'M') p.moveTo(s[1], s[2]);
+    else p.bezierCurveTo(s[1], s[2], s[3], s[4], s[5], s[6]);
+  }
+  p.closePath();
+  return p;
+}
 let mode = 'auto';
 let lobes = REFERENCE();
 
@@ -42,6 +59,7 @@ const toWorld = (px, py) => { const o = origin(); return [px - o.ox, py - o.oy];
 
 // Connection decision, with its reason, so the readout explains itself.
 function resolve() {
+  applyWarp();
   const { A, B } = lobes;
   const gap = Math.hypot(B.x - A.x, B.y - A.y) - A.r - B.r;
   const reach = P.attraction * (A.r + B.r);
@@ -52,8 +70,8 @@ function resolve() {
   else { on = false; why = `gap ${gap.toFixed(0)} > reach ${reach.toFixed(0)}`; }
   let br = null, note = '';
   if (on) {
-    br = bridgeSegments(A.x, A.y, A.r * P.fusion, B.x, B.y, B.r * P.fusion,
-                        { spread: P.spread, handleRate: P.handleRate });
+    br = bridgeSegmentsW(scaled(A), scaled(B),
+                         { spread: P.spread, handleRate: P.handleRate });
     if (!br) { note = 'one lobe contains the other — no bridge exists'; on = false; }
   }
   return { on, why, gap, reach, br, note };
@@ -72,14 +90,8 @@ function draw() {
 
   if (D.silhouette) {
     const p = new Path2D();
-    for (const l of [A, B]) { p.moveTo(l.x + l.r, l.y); p.arc(l.x, l.y, l.r, 0, Math.PI * 2, true); }
-    if (R.on && R.br) {
-      for (const s of R.br.segs) {
-        if (s[0] === 'M') p.moveTo(s[1], s[2]);
-        else p.bezierCurveTo(s[1], s[2], s[3], s[4], s[5], s[6]);
-      }
-      p.closePath();
-    }
+    for (const l of [A, B]) pathFromSegs(p, lobeOutline(l));
+    if (R.on && R.br) pathFromSegs(p, R.br.segs);
     ctx.fillStyle = ink;
     ctx.fill(p, 'nonzero');
   }
@@ -97,16 +109,21 @@ function draw() {
     ctx.lineTo(B.x + (dx / len) * 400, B.y + (dy / len) * 400);
     ctx.stroke(); ctx.setLineDash([]);
   }
+  if (D.base) for (const l of [A, B]) {          // the circle before warping
+    ctx.strokeStyle = 'rgba(150,150,150,.85)';
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath(); ctx.arc(l.x, l.y, l.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
   if (D.circles) for (const l of [A, B]) {
     ctx.strokeStyle = l === hover ? '#ff3b6b' : acc;
     ctx.setLineDash(l === hover ? [] : [4, 3]);
-    ctx.beginPath(); ctx.arc(l.x, l.y, l.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.stroke(pathFromSegs(new Path2D(), lobeOutline(l)));
     ctx.setLineDash([]);
-    // the shrunken circle the bridge actually attaches to, when fusion < 1
-    if (P.fusion < 0.999) {
+    if (P.fusion < 0.999) {                      // what the bridge attaches to
       ctx.strokeStyle = 'rgba(10,110,189,.35)';
       ctx.setLineDash([2, 3]);
-      ctx.beginPath(); ctx.arc(l.x, l.y, l.r * P.fusion, 0, Math.PI * 2); ctx.stroke();
+      ctx.stroke(pathFromSegs(new Path2D(), lobeOutline(scaled(l))));
       ctx.setLineDash([]);
     }
     if (D.labels) { ctx.fillStyle = acc; ctx.fillText(`${l.id}  r${l.r.toFixed(0)}`, l.x + 6, l.y - 8); }
@@ -140,7 +157,11 @@ function draw() {
     + `neck       ${R.br ? R.br.neck.toFixed(1) : '-'}\n`
     + `spread     ${P.spread.toFixed(2)}\n`
     + `fusion     ${P.fusion.toFixed(2)}   (attach radius A ${(lobes.A.r * P.fusion).toFixed(0)})\n`
-    + `handleRate ${P.handleRate.toFixed(2)}`;
+    + `handleRate ${P.handleRate.toFixed(2)}\n`
+    + `warp       ${P.warp.toFixed(3)}  order ${P.order}\n`
+    + `convex     A ${isConvex(lobes.A) ? 'yes' : 'NO (concave lobes)'}`
+    + `  B ${isConvex(lobes.B) ? 'yes' : 'NO (concave lobes)'}\n`
+    + `convex cap ${(1 / (P.order * P.order - 1)).toFixed(3)} at order ${P.order}`;
 }
 
 // ── interaction ──────────────────────────────────────────────────────
@@ -176,9 +197,12 @@ cv.addEventListener('wheel', (e) => {
 
 // ── wiring ───────────────────────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
-const fmt = { spread: 2, fusion: 2, attraction: 2, handleRate: 2 };
-for (const k of ['spread', 'fusion', 'attraction', 'handleRate']) {
+const fmt = { spread: 2, fusion: 2, attraction: 2, handleRate: 2,
+              warp: 3, order: 0, phaseA: 2, phaseB: 2 };
+for (const k of ['spread', 'fusion', 'attraction', 'handleRate',
+                 'warp', 'order', 'phaseA', 'phaseB']) {
   const el = $('s_' + k), out = $('o_' + k);
+  if (!el || !out) continue;
   el.value = P[k]; out.textContent = P[k].toFixed(fmt[k]);
   el.addEventListener('input', () => {
     P[k] = +el.value; out.textContent = P[k].toFixed(fmt[k]); draw();
@@ -211,8 +235,8 @@ for (const k of Object.keys(D)) {
 $('a_reset').addEventListener('click', () => { lobes = REFERENCE(); syncRadii(); draw(); });
 $('a_random').addEventListener('click', () => {
   const rnd = (a, b) => a + Math.random() * (b - a);
-  lobes.A = { id: 'A', x: rnd(-260, -40), y: rnd(-140, 140), r: rnd(50, 170) };
-  lobes.B = { id: 'B', x: rnd(40, 260), y: rnd(-140, 140), r: rnd(35, 150) };
+  lobes.A = { id: 'A', x: rnd(-320, -60), y: rnd(-160, 160), r: rnd(50, 170), warp: lobes.A.warp };
+  lobes.B = { id: 'B', x: rnd(60, 320), y: rnd(-160, 160), r: rnd(35, 150), warp: lobes.B.warp };
   syncRadii(); draw();
 });
 

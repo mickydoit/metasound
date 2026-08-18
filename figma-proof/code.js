@@ -99,6 +99,145 @@ function segsToPath(segs, normalise) {
 }
 
 
+// ── warped lobes ─────────────────────────────────────────────────────
+//
+// A lobe's outline in polar form: r(t) = R * (1 + amp * cos(order*t + phase)).
+//
+// Low order and modest amplitude is the whole point. The brief's own test is
+// whether the originating circle is still legible, so this deliberately cannot
+// produce noise: two to four smooth undulations, nothing higher-frequency.
+//
+// amp is clamped below 1 because r must stay positive; beyond the convexity
+// bound 1/(order^2 - 1) the outline develops concave regions, which is allowed
+// (the references have them) and reported rather than prevented.
+function lobeAmp(l) {
+  const w = l.warp || {};
+  const amp = w.amp || 0;
+  return Math.max(-0.9, Math.min(0.9, amp));
+}
+function lobeR(l, t) {
+  const w = l.warp || {}, a = lobeAmp(l);
+  return a === 0 ? l.r : l.r * (1 + a * Math.cos((w.order || 3) * t + (w.phase || 0)));
+}
+function lobeDR(l, t) {
+  const w = l.warp || {}, a = lobeAmp(l);
+  if (a === 0) return 0;
+  const k = w.order || 3;
+  return -l.r * a * k * Math.sin(k * t + (w.phase || 0));
+}
+function lobePt(l, t) {
+  const r = lobeR(l, t);
+  return [l.x + r * Math.cos(t), l.y + r * Math.sin(t)];
+}
+// Exact tangent of the polar curve: dP/dt = (r'cos t - r sin t, r' sin t + r cos t)
+function lobeTan(l, t) {
+  const r = lobeR(l, t), d = lobeDR(l, t);
+  const vx = d * Math.cos(t) - r * Math.sin(t);
+  const vy = d * Math.sin(t) + r * Math.cos(t);
+  const m = Math.hypot(vx, vy) || 1;
+  return [vx / m, vy / m];
+}
+function isConvex(l, samples) {
+  const a = lobeAmp(l);
+  if (a === 0) return true;
+  const k = (l.warp && l.warp.order) || 3;
+  return Math.abs(a) <= 1 / (k * k - 1);
+}
+
+// Hermite arc along a warped outline, emitted as cubics.
+function warpArc(segs, l, t0, t1, ccw, steps) {
+  let sweep = ccw ? t0 - t1 : t1 - t0;
+  sweep = Math.abs(sweep) >= TAU_ - 1e-9 ? TAU_ : ((sweep % TAU_) + TAU_) % TAU_;
+  const n = Math.max(3, steps || Math.ceil(sweep / 0.35));
+  const step = (ccw ? -sweep : sweep) / n;
+  let t = t0;
+  for (let i = 0; i < n; i++) {
+    const b = t + step;
+    const p0 = lobePt(l, t), p1 = lobePt(l, b);
+    // tangent scaled by the parameter step gives a Hermite-exact cubic
+    const m0 = lobeTan(l, t), m1 = lobeTan(l, b);
+    const s0 = Math.hypot(lobeDR(l, t), lobeR(l, t)) * Math.abs(step) / 3;
+    const s1 = Math.hypot(lobeDR(l, b), lobeR(l, b)) * Math.abs(step) / 3;
+    const dir = step > 0 ? 1 : -1;
+    segs.push(['C',
+      p0[0] + m0[0] * s0 * dir, p0[1] + m0[1] * s0 * dir,
+      p1[0] - m1[0] * s1 * dir, p1[1] - m1[1] * s1 * dir,
+      p1[0], p1[1]]);
+    t = b;
+  }
+}
+
+// Bridge between two possibly-warped lobes.
+//
+// With no warp on either lobe this delegates to bridgeSegments() so the Figma
+// plugin and the SVG renderer keep byte-identical geometry. With warp, the
+// attachment angle is solved against the LOCAL radius (iterated, because the
+// radius depends on the angle we are solving for) and the handle direction
+// comes from the warped curve's own derivative — so the join stays tangent to
+// the outline that is actually drawn, not to a circle that no longer exists.
+function bridgeSegmentsW(A, B, opts) {
+  opts = opts || {};
+  const aA = lobeAmp(A), aB = lobeAmp(B);
+  if (aA === 0 && aB === 0) return bridgeSegments(A.x, A.y, A.r, B.x, B.y, B.r, opts);
+
+  const spread = opts.spread === undefined ? 0.6 : opts.spread;
+  const handleRate = opts.handleRate === undefined ? 2.4 : opts.handleRate;
+  const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy);
+  if (d < 1e-9) return null;
+  const alpha = Math.atan2(dy, dx);
+
+  const solve = (s) => {
+    let r0 = A.r, r1 = B.r, th0 = 0, th1 = 0;
+    for (let i = 0; i < 4; i++) {
+      if (d <= Math.abs(r0 - r1)) return null;
+      const beta = clampAcos_((r0 - r1) / d);
+      const u0 = clampAcos_((r0 * r0 + d * d - r1 * r1) / (2 * r0 * d));
+      const u1 = clampAcos_((r1 * r1 + d * d - r0 * r0) / (2 * r1 * d));
+      th0 = u0 + (beta - u0) * spread;
+      th1 = (Math.PI - u1) + (beta - (Math.PI - u1)) * spread;
+      r0 = lobeR(A, alpha + s * th0);
+      r1 = lobeR(B, alpha + s * th1);
+      if (r0 <= 0 || r1 <= 0) return null;
+    }
+    const a0 = alpha + s * th0, a1 = alpha + s * th1;
+    const p0 = lobePt(A, a0), p1 = lobePt(B, a1);
+    const chord = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    const d2 = Math.min(spread * handleRate, chord / (r0 + r1)) * (r0 + r1);
+    const h0 = d2 * r0 / (r0 + r1), h1 = d2 * r1 / (r0 + r1);
+    // Orient each tangent toward the other lobe.
+    const orient = (t, from, to) => {
+      const wx = to[0] - from[0], wy = to[1] - from[1];
+      return (t[0] * wx + t[1] * wy) >= 0 ? t : [-t[0], -t[1]];
+    };
+    const t0 = orient(lobeTan(A, a0), p0, p1);
+    const t1 = orient(lobeTan(B, a1), p1, p0);
+    return { a0, a1, p0, p1,
+      c0: [p0[0] + t0[0] * h0, p0[1] + t0[1] * h0],
+      c1: [p1[0] + t1[0] * h1, p1[1] + t1[1] * h1] };
+  };
+  const S1 = solve(1), S2 = solve(-1);
+  if (!S1 || !S2) return null;
+
+  const segs = [['M', S1.p0[0], S1.p0[1]]];
+  segs.push(['C', S1.c0[0], S1.c0[1], S1.c1[0], S1.c1[1], S1.p1[0], S1.p1[1]]);
+  warpArc(segs, B, S1.a1, S2.a1, true);
+  segs.push(['C', S2.c1[0], S2.c1[1], S2.c0[0], S2.c0[1], S2.p0[0], S2.p0[1]]);
+  warpArc(segs, A, S2.a0, S1.a0, true);
+
+  return { segs, neck: Math.hypot(S1.p0[0] - S2.p0[0], S1.p0[1] - S2.p0[1]),
+           gap: d - lobeR(A, alpha) - lobeR(B, alpha + Math.PI),
+           sides: [S1, S2], alpha, spread,
+           convex: { A: isConvex(A), B: isConvex(B) } };
+}
+
+// Outline of a single lobe, for drawing an unconnected warped lobe.
+function lobeOutline(l) {
+  const segs = [['M', ...lobePt(l, 0)]];
+  warpArc(segs, l, 0, TAU_, false, Math.max(12, Math.ceil(TAU_ / 0.3)));
+  return segs;
+}
+
+
 
 
 // ── measurement rig ──────────────────────────────────────────────────
