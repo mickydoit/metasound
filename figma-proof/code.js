@@ -116,11 +116,12 @@ let CONNECT = 260, SPREAD = 0.6, FUSION = 1.0;
 
 // counters, named for what they actually count
 let cbBatches = 0, mutRecords = 0, srcRecords = 0, drvRecords = 0;
-let rebuildRequests = 0, rebuildsRun = 0, rebuildsCoalesced = 0;
-let echoesDetected = 0, echoesIgnored = 0, echoesCausedRebuild = 0;
+let rebuildsFromDrag = 0, rebuildsFromParam = 0, rebuildsRun = 0, rebuildsCoalesced = 0;
+let dragRequests = 0;
+let echoRecords = 0, echoOnlyBatches = 0, echoesCausedRebuild = 0;
 let lastCb = 0, longestIdle = 0;
 const burstGaps = [], geomMs = [], writeMs = [];
-const pendingWrites = [];       // {id, t} - paired with echoes for true lag
+let lastWriteAt = 0;            // echoes pair against the LATEST write, not a queue
 const echoLags = [];
 let writeSeq = 0, lastError = '', state = '-', liveGap = 0, liveNeck = 0;
 
@@ -159,8 +160,7 @@ function rebuild() {
     geomMs.push(t1 - t0);
     writeMs.push(t2 - t1);
     if (geomMs.length > 200) { geomMs.shift(); writeMs.shift(); }
-    pendingWrites.push({ id: ++writeSeq, t: t2 });
-    if (pendingWrites.length > 40) pendingWrites.shift();
+    lastWriteAt = t2; writeSeq++;
 
     liveGap = r ? Math.round(r.gap) : 0;
     liveNeck = r ? Math.round(r.neck) : 0;
@@ -180,9 +180,8 @@ function onChange(ev) {
     try { r = (n && !n.removed) ? role(n) : 'removed'; } catch (e) { r = '?'; }
     if (r === 'source') { src++; srcRecords++; }
     else if (r === 'derived') {
-      drv++; drvRecords++; echoesDetected++;
-      const w = pendingWrites.shift();
-      if (w) echoLags.push(now - w.t);
+      drv++; drvRecords++; echoRecords++;
+      if (lastWriteAt) echoLags.push(now - lastWriteAt);
       if (echoLags.length > 40) echoLags.shift();
     }
   }
@@ -196,11 +195,12 @@ function onChange(ev) {
   // ONE-DIRECTIONAL. A callback carrying only derived records is a plugin echo
   // and is dropped outright - it never schedules geometry work.
   if (src > 0) {
-    rebuildRequests++;
+    dragRequests++;
     if (src > 1) rebuildsCoalesced += src - 1;   // many records, one rebuild
+    rebuildsFromDrag++;
     rebuild();
   } else if (drv > 0) {
-    echoesIgnored++;
+    echoOnlyBatches++;
   }
   post();
 }
@@ -236,13 +236,13 @@ function post(extra) {
     burstMin: burstGaps.length ? Math.min.apply(null, burstGaps) : 0,
     burstHz: bm ? +(1000 / bm).toFixed(1) : 0,
     longestIdle,
-    rebuildRequests, rebuildsRun, rebuildsCoalesced,
+    dragRequests, rebuildsFromDrag, rebuildsFromParam, rebuildsRun, rebuildsCoalesced,
     geomMean: +mean(geomMs).toFixed(2),
     writeMean: +mean(writeMs).toFixed(2),
     totalMean: +(mean(geomMs) + mean(writeMs)).toFixed(2),
-    echoesDetected, echoesIgnored, echoesCausedRebuild,
+    echoRecords, echoOnlyBatches, echoesCausedRebuild,
     echoLagMean: Math.round(mean(echoLags)),
-    liveGap, connect: CONNECT, fusion: FUSION, spread: SPREAD, neck: liveNeck, state,
+    liveGap, connect: CONNECT, fusion: FUSION, spread: SPREAD, neck: liveNeck, state, stressHz,
     err: lastError,
   }, extra || {}));
 }
@@ -283,23 +283,48 @@ async function arm() {
 }
 arm();
 
+let stressTimer = null, stressWrites = 0, stressStart = 0, stressHz = 0;
+function stress(ms) {
+  if (stressTimer) return;
+  stressWrites = 0; stressStart = Date.now();
+  stressTimer = setInterval(() => {
+    const A = centre(lobeA), B = centre(lobeB);
+    const t = (Date.now() - stressStart) / 400;
+    const r = bridgeSegments(A.x, A.y, A.r * FUSION,
+                             B.x + Math.sin(t) * 40, B.y, B.r * FUSION, { spread: SPREAD });
+    if (r) {
+      const p = segsToPath(r.segs, true);
+      bridge.vectorPaths = [{ windingRule: 'NONZERO', data: p.data }];
+      bridge.x = p.minX; bridge.y = p.minY;
+    }
+    stressWrites++;
+    if (Date.now() - stressStart >= ms) {
+      clearInterval(stressTimer); stressTimer = null;
+      stressHz = +(stressWrites / ((Date.now() - stressStart) / 1000)).toFixed(1);
+      post({ status: 'stress done - ' + stressHz + ' Hz achieved', stressHz, stressWrites });
+    }
+  }, 16);                                    // ask for 60 Hz, report what lands
+}
+
 figma.ui.onmessage = (m) => {
   try {
     if (m.type === 'build') { build(); post({ status: 'built - drag Lobe A' }); }
     if (m.type === 'reset') {
       cbBatches = mutRecords = srcRecords = drvRecords = 0;
-      rebuildRequests = rebuildsRun = rebuildsCoalesced = 0;
-      echoesDetected = echoesIgnored = echoesCausedRebuild = 0;
+      dragRequests = rebuildsFromDrag = rebuildsFromParam = rebuildsRun = rebuildsCoalesced = 0;
+      echoRecords = echoOnlyBatches = echoesCausedRebuild = 0;
       burstGaps.length = geomMs.length = writeMs.length = echoLags.length = 0;
-      pendingWrites.length = 0; lastCb = 0; longestIdle = 0; lastError = '';
+      lastWriteAt = 0; lastCb = 0; longestIdle = 0; lastError = '';
       post({ status: 'counters reset - now drag' });
     }
     if (m.type === 'param') {
+      rebuildsFromParam++;
       if (m.key === 'connect') CONNECT = m.value;
       if (m.key === 'spread') SPREAD = m.value;
       if (m.key === 'fusion') FUSION = m.value;
       rebuild(); post();
     }
+    if (m.type === 'stress') { stress(3000); post({ status: 'stress running 3s - watch the canvas' }); }
     if (m.type === 'bench') {
       const g = benchGeometry(2000), w = benchWrite(200);
       post({ status: 'bench done', benchGeomUs: +g.toFixed(1), benchWriteMs: +w.toFixed(2) });

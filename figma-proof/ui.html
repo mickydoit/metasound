@@ -15,6 +15,7 @@
 <button id="b_build">1 — build composition</button>
 <button id="b_reset">2 — reset counters, then drag Lobe A</button>
 <button id="b_bench">3 — benchmark compute vs write</button>
+<button id="b_stress">4 — push-rate stress test (3s)</button>
 
 <label>connect distance <output id="o_connect">260</output>
   <input type="range" id="s_connect" min="0" max="600" value="260" step="1"></label>
@@ -38,20 +39,23 @@
 
 <h4>rebuild</h4>
 <table>
- <tr><td>requests</td><td id="v_rebuildRequests">0</td></tr>
- <tr><td>executed</td><td id="v_rebuildsRun">0</td></tr>
+ <tr><td>drag requests</td><td id="v_dragRequests">0</td></tr>
+ <tr><td>rebuilds from drag</td><td id="v_rebuildsFromDrag">0</td></tr>
+ <tr><td>rebuilds from sliders</td><td id="v_rebuildsFromParam">0</td></tr>
+ <tr><td>rebuilds total</td><td id="v_rebuildsRun">0</td></tr>
  <tr><td>records coalesced</td><td id="v_rebuildsCoalesced">0</td></tr>
  <tr><td>geometry mean ms</td><td id="v_geomMean">0</td></tr>
  <tr><td>vector write mean ms</td><td id="v_writeMean">0</td></tr>
  <tr><td>total mean ms</td><td id="v_totalMean">0</td></tr>
  <tr><td>bench: geometry µs</td><td id="v_benchGeomUs">-</td></tr>
  <tr><td>bench: write ms</td><td id="v_benchWriteMs">-</td></tr>
+ <tr><td>push-rate achieved Hz</td><td id="v_stressHz">-</td></tr>
 </table>
 
 <h4>echo protection</h4>
 <table>
- <tr><td>echoes detected</td><td id="v_echoesDetected">0</td></tr>
- <tr><td>echoes ignored</td><td id="v_echoesIgnored">0</td></tr>
+ <tr><td>echo records</td><td id="v_echoRecords">0</td></tr>
+ <tr><td>echo-only batches (dropped)</td><td id="v_echoOnlyBatches">0</td></tr>
  <tr><td>echoes causing rebuild</td><td id="v_echoesCausedRebuild">0</td></tr>
  <tr><td>echo lag mean ms</td><td id="v_echoLagMean">0</td></tr>
 </table>
@@ -70,6 +74,7 @@
  $('b_build').onclick = () => send({ type: 'build' });
  $('b_reset').onclick = () => send({ type: 'reset' });
  $('b_bench').onclick = () => send({ type: 'bench' });
+ $('b_stress').onclick = () => send({ type: 'stress' });
  for (const k of ['connect', 'spread', 'fusion']) {
    $('s_' + k).oninput = (e) => {
      const v = +e.target.value;
@@ -80,8 +85,8 @@
  // Every readout id is prefixed v_ and every control s_/o_, so a table cell can
  // never shadow a slider again - that collision is what reported threshold 0.
  const KEYS = ['cbBatches','mutRecords','srcRecords','drvRecords','burstMedian','burstMin',
-   'burstHz','longestIdle','rebuildRequests','rebuildsRun','rebuildsCoalesced','geomMean',
-   'writeMean','totalMean','benchGeomUs','benchWriteMs','echoesDetected','echoesIgnored',
+   'burstHz','longestIdle','dragRequests','rebuildsFromDrag','rebuildsFromParam','rebuildsRun','rebuildsCoalesced','geomMean',
+   'writeMean','totalMean','benchGeomUs','benchWriteMs','echoRecords','echoOnlyBatches','stressHz',
    'echoesCausedRebuild','echoLagMean','liveGap','connect','neck','state'];
  onmessage = (e) => {
    const m = e.data.pluginMessage; if (!m) return;
