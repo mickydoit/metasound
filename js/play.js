@@ -15,7 +15,8 @@ addEventListener('unhandledrejection', (e) => fail('PROMISE: ' + (e.reason && e.
 
 const MODES = ['auto', 'forced', 'forbidden'];
 const P = { spread: 0.6, fusion: 1.0, attraction: 0.55, handleRate: 2.4,
-            warp: 0, order: 3, phaseSpread: 1.1 };
+            warp: 0, order: 3, phaseSpread: 1.1,
+            chainLen: 7, wander: 0.7, sizeVar: 0.55 };
 const D = { silhouette: true, circles: true, base: false, centres: false, attach: true,
             handles: false, axis: false, labels: true, invert: false };
 
@@ -38,6 +39,63 @@ function setComposition(ls, autolink = true) {
   selLobe = selLink = null;
   refresh();
 }
+// A random walk with a BOUNDED turn angle, not a scatter. Unbounded direction
+// gives a tangle; a bounded turn gives the meandering runs the references are
+// full of. Step length is expressed as a multiple of the two radii, so the
+// spacing that guarantees a connection falls out of `attraction` rather than
+// being a magic number: gap = (rA + rB)(k - 1), reach = attraction * (rA + rB),
+// so any k <= 1 + attraction connects.
+function randomChain() {
+  const n = P.chainLen;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const base = 56, spanLo = 1 - 0.62 * P.sizeVar, spanHi = 1 + 0.85 * P.sizeVar;
+
+  let pts = null;
+  for (let attempt = 0; attempt < 24 && !pts; attempt++) {
+    const out = [];
+    let x = 0, y = 0, ang = Math.random() * Math.PI * 2;
+    let r = base * rnd(spanLo, spanHi);
+    out.push([x, y, r]);
+    let ok = true;
+    for (let i = 1; i < n; i++) {
+      ang += rnd(-P.wander, P.wander);
+      const nr = base * rnd(spanLo, spanHi);
+      const k = rnd(0.85, 1 + P.attraction * 0.9);   // always inside reach
+      const step = (r + nr) * k;
+      x += Math.cos(ang) * step; y += Math.sin(ang) * step;
+      // reject a step that collides with a non-adjacent lobe: the walk would
+      // fold back on itself and read as a blob rather than a chain
+      for (let j = 0; j < out.length - 1; j++) {
+        if (Math.hypot(out[j][0] - x, out[j][1] - y) < (out[j][2] + nr) * 0.95) { ok = false; break; }
+      }
+      if (!ok) break;
+      out.push([x, y, nr]);
+      r = nr;
+    }
+    if (ok && out.length === n) pts = out;
+  }
+  if (!pts) return;                              // wander too high to place a run
+
+  // fit to the stage
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [px, py, pr] of pts) {
+    x0 = Math.min(x0, px - pr); x1 = Math.max(x1, px + pr);
+    y0 = Math.min(y0, py - pr); y1 = Math.max(y1, py + pr);
+  }
+  const fitS = Math.min(stage.clientWidth * 0.86 / Math.max(1, x1 - x0),
+                        stage.clientHeight * 0.86 / Math.max(1, y1 - y0), 1.6);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+
+  seq = 0;
+  lobes = pts.map(([px, py, pr]) => mk((px - cx) * fitS, (py - cy) * fitS, pr * fitS));
+  // Chain topology is EXPLICIT — consecutive pairs only. Deriving it from
+  // proximity would reintroduce cross-links wherever the walk passes near itself.
+  links = [];
+  for (let i = 0; i < lobes.length - 1; i++) addLink(lobes[i], lobes[i + 1]);
+  selLobe = selLink = null;
+  refresh();
+}
+
 const PRESETS = {
   reference: () => setComposition([[-140, 0, 110], [140, 0, 85]]),
   chain: () => setComposition([[-300, 40, 62], [-190, -30, 34], [-80, 20, 52], [30, -40, 30],
@@ -382,6 +440,15 @@ $('a_clearlinks').addEventListener('click', () => { links = []; selLink = null; 
 for (const [id, fn] of [['a_reset', 'reference'], ['a_chain', 'chain'],
                         ['a_cluster', 'cluster'], ['a_random', 'random']])
   $(id).addEventListener('click', PRESETS[fn]);
+$('a_randChain').addEventListener('click', randomChain);
+for (const k of ['chainLen', 'wander', 'sizeVar']) {
+  const el = $('s_' + k), out = $('o_' + k);
+  el.value = P[k]; out.textContent = k === 'chainLen' ? P[k] : P[k].toFixed(2);
+  el.addEventListener('input', () => {
+    P[k] = +el.value;
+    out.textContent = k === 'chainLen' ? P[k] : P[k].toFixed(2);
+  });
+}
 for (const k of Object.keys(D)) {
   const el = $('d_' + k); if (!el) continue;
   el.checked = D[k];
