@@ -137,6 +137,22 @@
   <button class="act" id="a_cluster">Cluster (4 lobes)</button>
   <button class="act" id="a_random">Random composition</button>
 
+  <h4>export</h4>
+  <div class="seg" id="exmode">
+    <button data-x="parts" class="on">Named parts</button>
+    <button data-x="merged">Single path</button>
+  </div>
+  <button class="act" id="a_copySvg">Copy SVG to clipboard</button>
+  <div class="half">
+    <button class="act" id="a_dlSvg">Download .svg</button>
+    <button class="act" id="a_dlJson">Download .json</button>
+  </div>
+  <div id="exmsg" style="font:11px ui-monospace,monospace;min-height:15px;color:#1a9e4b"></div>
+  <p class="hint">Paste straight into Figma. Named parts arrive as separate
+     selectable nodes you can Union (⌘⌥U) — Figma's importer converts every shape
+     to a vector path, so a lobe will not be a parametric ellipse. The .json
+     carries the construction itself for a future plugin.</p>
+
   <pre id="readout"></pre>
 </aside>
 <script type="module" src="./js/play.js?v=3"></script>

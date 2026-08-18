@@ -6,7 +6,8 @@
 // not a parallel source of truth — per-lobe edits would otherwise be silently
 // overwritten by a slider nobody touched.
 
-import { bridgeSegmentsW, lobeOutline, isConvex } from './bridge-core.js?v=7';
+import { bridgeSegmentsW, lobeOutline, isConvex } from './bridge-core.js?v=8';
+import { buildSvg, buildJson } from './export.js?v=1';
 
 const errEl = document.getElementById('err');
 const fail = (m) => { errEl.style.display = 'block'; errEl.textContent = String(m); };
@@ -535,6 +536,53 @@ listEl.addEventListener('click', (e) => {
     selLink = links[+d.pick]; selLobe = null;
   } else return;
   refresh();
+});
+
+// ── export ───────────────────────────────────────────────────────────
+let exMode = 'parts';
+for (const b of $('exmode').querySelectorAll('button'))
+  b.addEventListener('click', () => {
+    exMode = b.dataset.x;
+    for (const o of $('exmode').querySelectorAll('button')) o.classList.toggle('on', o === b);
+  });
+
+// Only ACTIVE links become bridges — a forbidden or out-of-reach link is part of
+// the construction but not of the silhouette.
+const activeBridges = () => resolve().filter((r) => r.on && r.br)
+  .map((r) => ({ a: r.a.id, b: r.b.id, segs: r.br.segs }));
+
+const say = (m, bad) => {
+  const el = $('exmsg');
+  el.textContent = m;
+  el.style.color = bad ? '#c0392b' : '#1a9e4b';
+  setTimeout(() => { if (el.textContent === m) el.textContent = ''; }, 3500);
+};
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const stamp = () => `lobeform-${lobes.length}lobe-${exMode}`;
+
+$('a_copySvg').addEventListener('click', async () => {
+  const svg = buildSvg(lobes, activeBridges(), { mode: exMode });
+  try {
+    await navigator.clipboard.writeText(svg);
+    say(`copied ${svg.length} bytes — paste into Figma`);
+  } catch (e) {
+    say('clipboard blocked; use Download instead', true);
+  }
+});
+$('a_dlSvg').addEventListener('click', () => {
+  const svg = buildSvg(lobes, activeBridges(), { mode: exMode });
+  download(stamp() + '.svg', svg, 'image/svg+xml');
+  say(`saved ${stamp()}.svg`);
+});
+$('a_dlJson').addEventListener('click', () => {
+  download(stamp() + '.json', buildJson(lobes, links, P), 'application/json');
+  say(`saved ${stamp()}.json`);
 });
 
 function refresh() { rebuildLinkList(); syncPanels(); draw(); }
