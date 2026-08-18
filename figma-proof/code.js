@@ -95,9 +95,8 @@ async function rebuild() {
   const d = Math.hypot(B.x - A.x, B.y - A.y) - A.r - B.r;
   const data = d > CONNECT ? null : hullPathData(A.x, A.y, A.r, B.x, B.y, B.r);
   writing = true; writeAt = Date.now();
-  bridge.vectorPaths = data
-    ? [{ windingRule: 'NONZERO', data }]
-    : [{ windingRule: 'NONZERO', data: '' }];
+  if (data) { bridge.vectorPaths = [{ windingRule: 'NONZERO', data }]; bridge.visible = true; }
+  else { bridge.visible = false; }   // empty path data can throw; hide instead
   writing = false;
   return d;
 }
