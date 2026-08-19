@@ -17,7 +17,7 @@ addEventListener('unhandledrejection', (e) => fail('PROMISE: ' + (e.reason && e.
 const MODES = ['auto', 'forced', 'forbidden'];
 const P = { spread: 0.6, fusion: 1.0, attraction: 0.55, handleRate: 2.4,
             warp: 0, order: 3, phaseSpread: 1.1,
-            chainLen: 7, wander: 0.7, sizeVar: 0.55 };
+            chainLen: 7, wander: 0.7, sizeVar: 0.55, taper: 0.35 };
 const D = { silhouette: true, circles: true, base: false, centres: false, attach: true,
             handles: false, axis: false, labels: true, invert: false };
 
@@ -142,25 +142,47 @@ function randomRoles() {
   // around the composition.
   const usedAng = new Map(masses.map((i) => [i, []]));
   const MIN_SEP = 0.9;                          // radians between accents on one host
+  const T = P.taper;
   for (let a = placed.length, k = 0; a < n; a++, k++) {
     const hostI = masses[k % masses.length];
     const h = placed[hostI];
+    // Accent radius is a fraction of ITS HOST, not of a global base, so a large
+    // mass gets a proportionally small tip and the join reads as a taper. Taper
+    // 0 keeps the old round bumps; taper 1 gives a bulbous-head-to-small-tip
+    // ratio around 6:1, which is what a teardrop is.
+    const ratio = (0.5 - accSpan * 0.2 + rnd(0, accSpan * 0.4)) * (1 - T) + rnd(0.17, 0.26) * T;
     for (let t = 0; t < 90; t++) {
-      const r = base * rnd(0.5 - accSpan * 0.4, 0.5 + accSpan * 0.4);
+      const r = Math.max(9, h.r * ratio);
       const ang = rnd(0, Math.PI * 2);
       if (usedAng.get(hostI).some((p) => {
         const dd = Math.abs(((ang - p + Math.PI) % (Math.PI * 2)) - Math.PI);
         return dd < MIN_SEP;
       })) continue;
-      // Push far enough out that a neck forms instead of a bump on the mass.
-      const gapK = rnd(1.06, 1 + P.attraction * 0.8);
+      // Push out far enough for a neck, and further as taper rises so the tail
+      // has length. The ceiling is set by attraction, not by taste:
+      // gap = (rHost + rAcc)(k - 1) and reach = attraction * (rHost + rAcc), so
+      // any k <= 1 + attraction still connects.
+      const gapK = rnd(1.06 + 0.5 * T * P.attraction, 1 + P.attraction * (0.8 + 0.2 * T));
       const d = (h.r + r) * gapK;
       const x = h.x + Math.cos(ang) * d, y = h.y + Math.sin(ang) * d;
-      if (fits(x, y, r, hostI)) {
-        placed.push({ x, y, r, role: 'accent', host: hostI });
-        usedAng.get(hostI).push(ang);
-        break;
+      if (!fits(x, y, r, hostI)) continue;
+      const me = placed.length;
+      placed.push({ x, y, r, role: 'accent', host: hostI, taper: T });
+      usedAng.get(hostI).push(ang);
+      // Above half taper, extend every other accent into a second smaller lobe
+      // further along the same direction — the long curved tails on the board
+      // are two-lobe, not one.
+      if (T > 0.5 && a + 1 < n && (k % 2 === 0)) {
+        const r2 = Math.max(7, r * rnd(0.45, 0.7));
+        const d2 = (r + r2) * rnd(1.02, 1 + P.attraction * 0.9);
+        const ang2 = ang + rnd(-0.5, 0.5);
+        const x2 = x + Math.cos(ang2) * d2, y2 = y + Math.sin(ang2) * d2;
+        if (fits(x2, y2, r2, me)) {
+          placed.push({ x: x2, y: y2, r: r2, role: 'tip', host: me, taper: T });
+          a++;
+        }
       }
+      break;
     }
   }
 
@@ -174,14 +196,28 @@ function randomRoles() {
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
 
   seq = 0;
-  lobes = placed.map((q) => mk((q.x - cx) * fitS, (q.y - cy) * fitS, q.r * fitS));
+  // MIN_TIP is applied after the fit scale, not before. Flooring the radius in
+  // pre-scale units let fitS < 1 shrink a tip below it, and a long cone with a
+  // vanishing cap reads as a point — which the brief rules out outright.
+  const MIN_TIP = 13;
+  lobes = placed.map((q) => mk((q.x - cx) * fitS, (q.y - cy) * fitS,
+                               Math.max(MIN_TIP, q.r * fitS)));
   // Topology follows the roles: masses form a tree among themselves, each
   // accent joins the mass it was placed against. Deriving it from proximity
   // would cross-link accents that merely happen to sit near each other.
   links = [];
   for (let i = 1; i < placed.length; i++) {
     const h = placed[i].host;
-    if (h >= 0) addLink(lobes[h], lobes[i]);
+    if (h < 0) continue;
+    addLink(lobes[h], lobes[i]);
+    // A teardrop tail wants a smooth taper, so the attachment sits near the
+    // common tangent (high spread). A mass-to-mass fusion wants the opposite —
+    // a broad concave waist. Different joins, different spread; this is what
+    // the per-link override is for.
+    if (placed[i].role !== 'mass' && P.taper > 0.05) {
+      const k = links[links.length - 1];
+      if (k) k.spread = 0.80 + 0.14 * P.taper;
+    }
   }
   selLobe = selLink = null;
   refresh();
@@ -562,7 +598,7 @@ for (const [id, fn] of [['a_reset', 'reference'], ['a_chain', 'chain'],
   $(id).addEventListener('click', PRESETS[fn]);
 $('a_randChain').addEventListener('click', randomChain);
 $('a_randRoles').addEventListener('click', randomRoles);
-for (const k of ['chainLen', 'wander', 'sizeVar']) {
+for (const k of ['chainLen', 'wander', 'sizeVar', 'taper']) {
   const el = $('s_' + k), out = $('o_' + k);
   el.value = P[k]; out.textContent = k === 'chainLen' ? P[k] : P[k].toFixed(2);
   el.addEventListener('input', () => {
