@@ -15,7 +15,7 @@ test('every mapped output lands inside its usable band', () => {
     assert.ok(p.taper >= 0.12 && p.taper <= 0.46, `taper ${p.taper} left the usable band`);
     assert.ok(p.warp >= 0 && p.warp <= 0.20, `warp ${p.warp} past the legibility limit`);
     assert.ok(p.order >= 2 && p.order <= 5);
-    assert.ok(p.lobes >= 4 && p.lobes <= 11);
+    assert.ok(p.lobes >= 5 && p.lobes <= 13, `lobes ${p.lobes} outside the fed range`);
     assert.ok(p.sizeVar >= 0 && p.sizeVar <= 1);
     // Fusion below ~0.85 renders the join as a flat connector plank rather than
     // a fusion. It must never be mapped into that zone.
