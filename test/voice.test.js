@@ -3,7 +3,8 @@ import assert from 'node:assert';
 import { paramsFromFingerprint, mulberry32, MAPPINGS, UNMAPPED } from '../js/voice.js';
 
 const fp = (o) => ({ volMean: 0.5, volVar: 0.5, pitchConfidence: 0.5, centroid: 0.5,
-                     spread: 0.5, pitchMedian: 0.5, velocity: 0.5, seed: 12345, ...o });
+                     spread: 0.5, pitchMedian: 0.5, velocity: 0.5,
+                     noteCount: 4, pitchRange: 0.5, seed: 12345, ...o });
 
 test('every mapped output lands inside its usable band', () => {
   for (let i = 0; i <= 20; i++) {
@@ -16,7 +17,25 @@ test('every mapped output lands inside its usable band', () => {
     assert.ok(p.order >= 2 && p.order <= 5);
     assert.ok(p.lobes >= 4 && p.lobes <= 11);
     assert.ok(p.sizeVar >= 0 && p.sizeVar <= 1);
+    // Fusion below ~0.85 renders the join as a flat connector plank rather than
+    // a fusion. It must never be mapped into that zone.
+    assert.ok(p.fusion >= 0.94 && p.fusion <= 1.0, `fusion ${p.fusion} in the plank zone`);
+    // Attraction high enough to span the canvas turns a bridge into a long
+    // straight bar. Kept local.
+    assert.ok(p.attraction >= 0.34 && p.attraction <= 0.72, `attraction ${p.attraction} too wide`);
+    assert.ok(p.clusters >= 1 && p.clusters <= 3);
+    assert.ok(p.separation >= 0.9 && p.separation <= 2.0);
   }
+});
+
+test('cluster count tracks distinct pitches and stays in range', () => {
+  for (const n of [0, 1, 2, 3, 5, 7, 12, 99]) {
+    const p = paramsFromFingerprint(fp({ noteCount: n }));
+    assert.ok(p.clusters >= 1 && p.clusters <= 3, `noteCount ${n} gave ${p.clusters} clusters`);
+  }
+  assert.ok(paramsFromFingerprint(fp({ noteCount: 7 })).clusters
+          > paramsFromFingerprint(fp({ noteCount: 1 })).clusters,
+    'more distinct pitches should give more clusters');
 });
 
 test('missing or NaN fields fall back rather than producing NaN', () => {
@@ -43,9 +62,12 @@ test('the seeded PRNG is deterministic and differs by seed', () => {
 });
 
 test('mappings and unmapped fields are documented, not silently dropped', () => {
-  assert.strictEqual(MAPPINGS.length, 7);
+  assert.strictEqual(MAPPINGS.length, 9);
   for (const [field, target, why] of MAPPINGS) {
     assert.ok(field && target && why && why.length > 20, `${field} lacks a reason`);
   }
-  assert.ok(UNMAPPED.length >= 8);
+  assert.ok(UNMAPPED.length >= 5);
+  // noteCount and pitchRange moved from unmapped to mapped — they answer a
+  // composition question, not a shape one. They must not be in both lists.
+  for (const m of MAPPINGS) assert.ok(!UNMAPPED.includes(m[0]), `${m[0]} is in both lists`);
 });

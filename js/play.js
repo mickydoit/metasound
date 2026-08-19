@@ -27,11 +27,11 @@ const setSeed = (n) => { RNG = mulberry32(n >>> 0); };
 const clearSeed = () => { RNG = Math.random; };
 const P = { spread: 0.6, fusion: 1.0, attraction: 0.55, handleRate: 2.4,
             warp: 0, order: 3, phaseSpread: 1.1,
-            chainLen: 7, wander: 0.7, sizeVar: 0.55, taper: 0.35, massScale: 1 };
+            chainLen: 7, wander: 0.7, sizeVar: 0.55, taper: 0.35, massScale: 1, clusters: 1, separation: 1.3 };
 const D = { silhouette: true, circles: true, base: false, centres: false, attach: true,
             handles: false, axis: false, labels: true, invert: false };
 
-let lobes = [], links = [], selLobe = null, selLink = null, seq = 0;
+let lobes = [], links = [], selLobe = null, selLink = null, seq = 0, lastK = 1;
 const nextId = () => String.fromCharCode(65 + (seq++ % 26));
 const mk = (x, y, r) => ({ id: nextId(), x, y, r, amp: P.warp, order: P.order, phase: 0 });
 const byId = (id) => lobes.find((l) => l.id === id);
@@ -117,82 +117,106 @@ function randomChain() {
 //
 // Offered alongside the flat randomisers, not instead of them.
 function randomRoles() {
-  const n = P.chainLen;
   const rnd = (a, b) => a + RNG() * (b - a);
   const base = 84 * (P.massScale ?? 1);
-  const nMass = Math.max(2, Math.min(4, Math.round(n * 0.45)));
-  const massSpan = 0.14 + 0.22 * P.sizeVar;     // masses stay comparable
-  const accSpan = 0.30 + 0.30 * P.sizeVar;
+  // A cluster needs at least three lobes to be a mass with accents; below that
+  // it degenerates into a thin worm. So the requested cluster count is capped by
+  // the lobe budget rather than starving every group.
+  const wanted = Math.max(1, Math.min(3, Math.round(P.clusters ?? 1)));
+  const K = Math.max(1, Math.min(wanted, Math.floor(Math.max(2, P.chainLen) / 2.5)));
+  const sep = P.separation ?? 1.3;
+  const total = Math.max(K * 2, P.chainLen);
 
-  const placed = [];                            // {x, y, r, role, host}
-  placed.push({ x: 0, y: 0, r: base * rnd(1 - massSpan, 1 + massSpan), role: 'mass', host: -1 });
-
-  const fits = (x, y, r, allow) => placed.every((q, i) =>
-    i === allow || Math.hypot(q.x - x, q.y - y) > (q.r + r) * 0.62);
-
-  // Masses adjacent to an existing mass: overlapping-to-touching, so the join
-  // is a broad fusion rather than a connector.
-  for (let m = 1; m < nMass; m++) {
-    for (let t = 0; t < 60; t++) {
-      const hostI = Math.floor(RNG() * placed.length);
-      const h = placed[hostI];
-      const r = base * rnd(1 - massSpan, 1 + massSpan);
-      const ang = rnd(0, Math.PI * 2);
-      const d = (h.r + r) * rnd(0.72, 1.02);
-      const x = h.x + Math.cos(ang) * d, y = h.y + Math.sin(ang) * d;
-      if (fits(x, y, r, hostI)) { placed.push({ x, y, r, role: 'mass', host: hostI }); break; }
-    }
+  // Cluster centres first, spaced by SEPARATION so the groups read as separate
+  // forms rather than one mass. Links never cross between clusters — each
+  // accent's host is inside its own group — which is what keeps the negative
+  // space between them clean instead of being spanned by a plank.
+  const ringR = base * 2.9 * sep;
+  const centres = [];
+  const a0 = RNG() * Math.PI * 2;
+  for (let c = 0; c < K; c++) {
+    if (K === 1) { centres.push([0, 0]); continue; }
+    const a = a0 + (c / K) * Math.PI * 2 + rnd(-0.3, 0.3);
+    centres.push([Math.cos(a) * ringR * rnd(0.85, 1.15),
+                  Math.sin(a) * ringR * rnd(0.85, 1.15)]);
   }
-  // Accents hang off the outside of a mass, close enough to connect at the
-  // current attraction but far enough to read as a separate lobe.
-  const masses = placed.map((q, i) => i).filter((i) => placed[i].role === 'mass');
-  // Round-robin across hosts, and keep accents on the same host angularly
-  // apart. Picking a host at random clustered several onto one mass and the
-  // result read as a paw — fingers on one side rather than accents distributed
-  // around the composition.
-  const usedAng = new Map(masses.map((i) => [i, []]));
-  const MIN_SEP = 0.9;                          // radians between accents on one host
+
+  const placed = [];                             // {x, y, r, role, host, cl} — host is a GLOBAL index
+  // Cluster-aware clearance. WITHIN a cluster, 0.62 of the radius sum lets
+  // masses overlap and fuse — that overlap is what makes the broad joins. ACROSS
+  // clusters that same tolerance welded separate groups into one silhouette, so
+  // a real gap is required: unlinked lobes that overlap read as two raw circles
+  // crossing, and linked-looking merges destroy the negative space the clusters
+  // exist to create.
+  const APART = 1.28;
+  const fits = (x, y, r, allow, cl) => placed.every((q, i) =>
+    i === allow
+      ? true
+      : Math.hypot(q.x - x, q.y - y) > (q.r + r) * (q.cl === cl ? 0.62 : APART));
+
+  const massSpan = 0.14 + 0.22 * P.sizeVar;
+  const accSpan = 0.30 + 0.30 * P.sizeVar;
   const T = P.taper;
-  for (let a = placed.length, k = 0; a < n; a++, k++) {
-    const hostI = masses[k % masses.length];
-    const h = placed[hostI];
-    // Accent radius is a fraction of ITS HOST, not of a global base, so a large
-    // mass gets a proportionally small tip and the join reads as a taper. Taper
-    // 0 keeps the old round bumps; taper 1 gives a bulbous-head-to-small-tip
-    // ratio around 6:1, which is what a teardrop is.
-    const ratio = (0.5 - accSpan * 0.2 + rnd(0, accSpan * 0.4)) * (1 - T) + rnd(0.17, 0.26) * T;
-    for (let t = 0; t < 90; t++) {
-      const r = Math.max(9, h.r * ratio);
-      const ang = rnd(0, Math.PI * 2);
-      if (usedAng.get(hostI).some((p) => {
-        const dd = Math.abs(((ang - p + Math.PI) % (Math.PI * 2)) - Math.PI);
-        return dd < MIN_SEP;
-      })) continue;
-      // Push out far enough for a neck, and further as taper rises so the tail
-      // has length. The ceiling is set by attraction, not by taste:
-      // gap = (rHost + rAcc)(k - 1) and reach = attraction * (rHost + rAcc), so
-      // any k <= 1 + attraction still connects.
-      const gapK = rnd(1.06 + 0.5 * T * P.attraction, 1 + P.attraction * (0.8 + 0.2 * T));
-      const d = (h.r + r) * gapK;
-      const x = h.x + Math.cos(ang) * d, y = h.y + Math.sin(ang) * d;
-      if (!fits(x, y, r, hostI)) continue;
-      const me = placed.length;
-      placed.push({ x, y, r, role: 'accent', host: hostI, taper: T });
-      usedAng.get(hostI).push(ang);
-      // Above half taper, extend every other accent into a second smaller lobe
-      // further along the same direction — the long curved tails on the board
-      // are two-lobe, not one.
-      if (T > 0.5 && a + 1 < n && (k % 2 === 0)) {
-        const r2 = Math.max(7, r * rnd(0.45, 0.7));
-        const d2 = (r + r2) * rnd(1.02, 1 + P.attraction * 0.9);
-        const ang2 = ang + rnd(-0.5, 0.5);
-        const x2 = x + Math.cos(ang2) * d2, y2 = y + Math.sin(ang2) * d2;
-        if (fits(x2, y2, r2, me)) {
-          placed.push({ x: x2, y: y2, r: r2, role: 'tip', host: me, taper: T });
-          a++;
+
+  for (let c = 0; c < K; c++) {
+    const [ox, oy] = centres[c];
+    const want = Math.max(2, Math.round(total / K) + (c < total % K ? 1 : 0));
+    const nMass = Math.max(1, Math.min(3, Math.round(want * 0.45)));
+    const first = placed.length;
+    placed.push({ x: ox, y: oy, r: base * rnd(1 - massSpan, 1 + massSpan), role: 'mass', host: -1, cl: c });
+
+    // masses adjacent to another mass IN THIS CLUSTER
+    for (let m = 1; m < nMass; m++) {
+      for (let t = 0; t < 60; t++) {
+        const pool = [];
+        for (let i = first; i < placed.length; i++) if (placed[i].role === 'mass') pool.push(i);
+        const hostI = pool[Math.floor(RNG() * pool.length)];
+        const h = placed[hostI];
+        const r = base * rnd(1 - massSpan, 1 + massSpan);
+        const ang = rnd(0, Math.PI * 2);
+        const d = (h.r + r) * rnd(0.72, 1.02);
+        const x = h.x + Math.cos(ang) * d, y = h.y + Math.sin(ang) * d;
+        if (fits(x, y, r, hostI, c)) { placed.push({ x, y, r, role: 'mass', host: hostI, cl: c }); break; }
+      }
+    }
+
+    const masses = [];
+    for (let i = first; i < placed.length; i++) if (placed[i].role === 'mass') masses.push(i);
+    const usedAng = new Map(masses.map((i) => [i, []]));
+    const MIN_SEP = 0.9;
+    let made = placed.length - first;
+    for (let k = 0; made < want; k++) {
+      if (k > want * 6) break;
+      const hostI = masses[k % masses.length];
+      const h = placed[hostI];
+      const ratio = (0.5 - accSpan * 0.2 + rnd(0, accSpan * 0.4)) * (1 - T) + rnd(0.17, 0.26) * T;
+      let ok = false;
+      for (let t = 0; t < 90 && !ok; t++) {
+        const r = Math.max(9, h.r * ratio);
+        const ang = rnd(0, Math.PI * 2);
+        if (usedAng.get(hostI).some((q) =>
+          Math.abs(((ang - q + Math.PI) % (Math.PI * 2)) - Math.PI) < MIN_SEP)) continue;
+        const gapK = rnd(1.06 + 0.5 * T * P.attraction, 1 + P.attraction * (0.8 + 0.2 * T));
+        const d = (h.r + r) * gapK;
+        const x = h.x + Math.cos(ang) * d, y = h.y + Math.sin(ang) * d;
+        if (!fits(x, y, r, hostI, c)) continue;
+        const me = placed.length;
+        placed.push({ x, y, r, role: 'accent', host: hostI, cl: c });
+        usedAng.get(hostI).push(ang);
+        made++;
+        ok = true;
+        if (T > 0.5 && made < want && k % 2 === 0) {
+          const r2 = Math.max(7, r * rnd(0.45, 0.7));
+          const d2 = (r + r2) * rnd(1.02, 1 + P.attraction * 0.9);
+          const ang2 = ang + rnd(-0.5, 0.5);
+          const x2 = x + Math.cos(ang2) * d2, y2 = y + Math.sin(ang2) * d2;
+          if (fits(x2, y2, r2, me, c)) {
+            placed.push({ x: x2, y: y2, r: r2, role: 'tip', host: me, cl: c });
+            made++;
+          }
         }
       }
-      break;
+      if (!ok) break;
     }
   }
 
@@ -201,34 +225,27 @@ function randomRoles() {
     x0 = Math.min(x0, q.x - q.r); x1 = Math.max(x1, q.x + q.r);
     y0 = Math.min(y0, q.y - q.r); y1 = Math.max(y1, q.y + q.r);
   }
-  const fitS = Math.min(stage.clientWidth * 0.82 / Math.max(1, x1 - x0),
-                        stage.clientHeight * 0.82 / Math.max(1, y1 - y0), 1.5);
+  const fitS = Math.min(stage.clientWidth * 0.84 / Math.max(1, x1 - x0),
+                        stage.clientHeight * 0.84 / Math.max(1, y1 - y0), 1.5);
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
 
   seq = 0;
-  // MIN_TIP is applied after the fit scale, not before. Flooring the radius in
-  // pre-scale units let fitS < 1 shrink a tip below it, and a long cone with a
-  // vanishing cap reads as a point — which the brief rules out outright.
+  // MIN_TIP after the fit scale, not before: flooring pre-scale let fitS < 1
+  // shrink a tip below it and a long cone with a vanishing cap reads as a point.
   const MIN_TIP = 13;
   lobes = placed.map((q) => mk((q.x - cx) * fitS, (q.y - cy) * fitS,
                                Math.max(MIN_TIP, q.r * fitS)));
-  // Topology follows the roles: masses form a tree among themselves, each
-  // accent joins the mass it was placed against. Deriving it from proximity
-  // would cross-link accents that merely happen to sit near each other.
   links = [];
-  for (let i = 1; i < placed.length; i++) {
+  for (let i = 0; i < placed.length; i++) {
     const h = placed[i].host;
     if (h < 0) continue;
     addLink(lobes[h], lobes[i]);
-    // A teardrop tail wants a smooth taper, so the attachment sits near the
-    // common tangent (high spread). A mass-to-mass fusion wants the opposite —
-    // a broad concave waist. Different joins, different spread; this is what
-    // the per-link override is for.
     if (placed[i].role !== 'mass' && P.taper > 0.05) {
       const k = links[links.length - 1];
       if (k) k.spread = 0.80 + 0.14 * P.taper;
     }
   }
+  lastK = K;
   selLobe = selLink = null;
   refresh();
 }
@@ -445,6 +462,8 @@ function draw() {
   const nc = lobes.filter((l) => !isConvex(shaped(l))).length;
   document.getElementById('readout').textContent =
     `lobes      ${lobes.length}   links ${links.length} (${on} active)   pieces ${pieces(R)}\n`
+    + `clusters   requested ${Math.round(P.clusters ?? 1)}  effective ${lastK}`
+    + `   separation ${(P.separation ?? 1).toFixed(2)}\n`
     + `warped     ${lobes.filter((l) => l.amp > 0).length} of ${lobes.length}`
     + `   past convex cap: ${nc}\n`
     + R.map((r) => `${(r.a.id + '-' + r.b.id).padEnd(5)} ${r.on ? 'ON ' : 'off'} `
@@ -738,11 +757,15 @@ function showFingerprint(fp, p) {
       : target === 'spread (join flow)' ? p.spread
       : target === 'taper' ? p.taper
       : target === 'warp amount' ? p.warp
-      : target === 'warp order' ? p.order : p.lobes;
+      : target === 'warp order' ? p.order
+      : target === 'clusters' ? p.clusters
+      : target === 'separation' ? p.separation : p.lobes;
     const fmt = (v) => (Number.isInteger(v) ? v : (+v).toFixed(2));
     return `<div class="vrow"><span>${field}</span><b>${Number.isFinite(raw) ? raw.toFixed(2) : '-'}</b>`
       + `<em>${target}</em><b>${fmt(out)}</b></div>`;
-  }).join('') + `<div class="vrow"><span>seed</span><b>${p.seed}</b><em>variation</em><b>${variation}</b></div>`;
+  }).join('') + `<div class="vrow"><span>(pinned)</span><b>—</b><em>fusion</em><b>${p.fusion.toFixed(2)}</b></div>`
+    + `<div class="vrow"><span>volMean</span><b>${(fp.volMean ?? 0).toFixed(2)}</b><em>attraction</em><b>${p.attraction.toFixed(2)}</b></div>`
+    + `<div class="vrow"><span>seed</span><b>${p.seed}</b><em>variation</em><b>${variation}</b></div>`;
 }
 
 // Voice sets the character; the seed sets the arrangement. Re-rolling variation
@@ -753,11 +776,13 @@ function composeFromVoice() {
   Object.assign(P, {
     massScale: p.massScale, sizeVar: p.sizeVar, spread: p.spread,
     taper: p.taper, warp: p.warp, order: p.order, chainLen: p.lobes,
+    fusion: p.fusion, attraction: p.attraction,
+    clusters: p.clusters, separation: p.separation,
   });
-  for (const k of ['spread', 'sizeVar', 'taper', 'warp', 'order', 'chainLen']) {
+  for (const k of ['spread', 'sizeVar', 'taper', 'warp', 'order', 'chainLen', 'fusion', 'attraction']) {
     const el = $('s_' + k), out = $('o_' + k);
     if (el) el.value = P[k];
-    if (out) out.textContent = k === 'order' || k === 'chainLen' ? P[k] : P[k].toFixed(k === 'warp' ? 3 : 2);
+    if (out) out.textContent = (k === 'order' || k === 'chainLen') ? P[k] : P[k].toFixed(k === 'warp' ? 3 : 2);
   }
   setSeed(p.seed + variation * 0x9e3779b1);
   randomRoles();

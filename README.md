@@ -24,8 +24,12 @@ no longer tell which part of your voice caused which part of the design.
 | `spread` timbre | warp | a complex timbre deforms lobes off-circle; a pure whistle keeps them round |
 | `pitchMedian` | warp order | the one place frequency has a real visual analogue — how many undulations, not how deep |
 | `velocity` onset rate | lobe count | the only genuinely countable feature, so the only one driving a count |
+| `volMean` | attraction | how far apart two lobes still connect — left high, a bridge spans the canvas as a straight plank |
+| `pitchConfidence` | fusion | pinned to 0.94–1.0: below about 0.85 the bridge attaches inside its own lobe and renders as a flat connector |
+| `noteCount` distinct pitches | cluster count | a composition question rather than a shape one, and the only countable feature left |
+| `pitchRange` | separation | spread in pitch reads as spread in space |
 
-Chroma, note set, consonance, contour, pitch range, attack slope and duration are
+Chroma, note set, consonance, contour, attack slope and duration are
 deliberately **unmapped** — the reasons are in `js/voice.js`. Harmonic content has
 no natural shape meaning, and duration mapping to complexity would turn the
 record button into a complexity slider.
