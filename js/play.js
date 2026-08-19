@@ -97,6 +97,96 @@ function randomChain() {
   refresh();
 }
 
+// Composition by ROLE rather than by independent random radii.
+//
+// Drawing each radius independently averages into a uniform tube however wide
+// the range — a 4.9:1 spread still read as a caterpillar. The references have
+// hierarchy: a few substantial masses placed ADJACENT, which is what produces
+// the broad fusions and the shaped negative space between them, plus smaller
+// accents hanging off the outside. This generates that structure explicitly.
+//
+// Offered alongside the flat randomisers, not instead of them.
+function randomRoles() {
+  const n = P.chainLen;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const base = 84;
+  const nMass = Math.max(2, Math.min(4, Math.round(n * 0.45)));
+  const massSpan = 0.14 + 0.22 * P.sizeVar;     // masses stay comparable
+  const accSpan = 0.30 + 0.30 * P.sizeVar;
+
+  const placed = [];                            // {x, y, r, role, host}
+  placed.push({ x: 0, y: 0, r: base * rnd(1 - massSpan, 1 + massSpan), role: 'mass', host: -1 });
+
+  const fits = (x, y, r, allow) => placed.every((q, i) =>
+    i === allow || Math.hypot(q.x - x, q.y - y) > (q.r + r) * 0.62);
+
+  // Masses adjacent to an existing mass: overlapping-to-touching, so the join
+  // is a broad fusion rather than a connector.
+  for (let m = 1; m < nMass; m++) {
+    for (let t = 0; t < 60; t++) {
+      const hostI = Math.floor(Math.random() * placed.length);
+      const h = placed[hostI];
+      const r = base * rnd(1 - massSpan, 1 + massSpan);
+      const ang = rnd(0, Math.PI * 2);
+      const d = (h.r + r) * rnd(0.72, 1.02);
+      const x = h.x + Math.cos(ang) * d, y = h.y + Math.sin(ang) * d;
+      if (fits(x, y, r, hostI)) { placed.push({ x, y, r, role: 'mass', host: hostI }); break; }
+    }
+  }
+  // Accents hang off the outside of a mass, close enough to connect at the
+  // current attraction but far enough to read as a separate lobe.
+  const masses = placed.map((q, i) => i).filter((i) => placed[i].role === 'mass');
+  // Round-robin across hosts, and keep accents on the same host angularly
+  // apart. Picking a host at random clustered several onto one mass and the
+  // result read as a paw — fingers on one side rather than accents distributed
+  // around the composition.
+  const usedAng = new Map(masses.map((i) => [i, []]));
+  const MIN_SEP = 0.9;                          // radians between accents on one host
+  for (let a = placed.length, k = 0; a < n; a++, k++) {
+    const hostI = masses[k % masses.length];
+    const h = placed[hostI];
+    for (let t = 0; t < 90; t++) {
+      const r = base * rnd(0.5 - accSpan * 0.4, 0.5 + accSpan * 0.4);
+      const ang = rnd(0, Math.PI * 2);
+      if (usedAng.get(hostI).some((p) => {
+        const dd = Math.abs(((ang - p + Math.PI) % (Math.PI * 2)) - Math.PI);
+        return dd < MIN_SEP;
+      })) continue;
+      // Push far enough out that a neck forms instead of a bump on the mass.
+      const gapK = rnd(1.06, 1 + P.attraction * 0.8);
+      const d = (h.r + r) * gapK;
+      const x = h.x + Math.cos(ang) * d, y = h.y + Math.sin(ang) * d;
+      if (fits(x, y, r, hostI)) {
+        placed.push({ x, y, r, role: 'accent', host: hostI });
+        usedAng.get(hostI).push(ang);
+        break;
+      }
+    }
+  }
+
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const q of placed) {
+    x0 = Math.min(x0, q.x - q.r); x1 = Math.max(x1, q.x + q.r);
+    y0 = Math.min(y0, q.y - q.r); y1 = Math.max(y1, q.y + q.r);
+  }
+  const fitS = Math.min(stage.clientWidth * 0.82 / Math.max(1, x1 - x0),
+                        stage.clientHeight * 0.82 / Math.max(1, y1 - y0), 1.5);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+
+  seq = 0;
+  lobes = placed.map((q) => mk((q.x - cx) * fitS, (q.y - cy) * fitS, q.r * fitS));
+  // Topology follows the roles: masses form a tree among themselves, each
+  // accent joins the mass it was placed against. Deriving it from proximity
+  // would cross-link accents that merely happen to sit near each other.
+  links = [];
+  for (let i = 1; i < placed.length; i++) {
+    const h = placed[i].host;
+    if (h >= 0) addLink(lobes[h], lobes[i]);
+  }
+  selLobe = selLink = null;
+  refresh();
+}
+
 const PRESETS = {
   reference: () => setComposition([[-140, 0, 110], [140, 0, 85]]),
   chain: () => setComposition([[-300, 40, 62], [-190, -30, 34], [-80, 20, 52], [30, -40, 30],
@@ -471,6 +561,7 @@ for (const [id, fn] of [['a_reset', 'reference'], ['a_chain', 'chain'],
                         ['a_cluster', 'cluster'], ['a_random', 'random']])
   $(id).addEventListener('click', PRESETS[fn]);
 $('a_randChain').addEventListener('click', randomChain);
+$('a_randRoles').addEventListener('click', randomRoles);
 for (const k of ['chainLen', 'wander', 'sizeVar']) {
   const el = $('s_' + k), out = $('o_' + k);
   el.value = P[k]; out.textContent = k === 'chainLen' ? P[k] : P[k].toFixed(2);

@@ -126,14 +126,18 @@
   <button class="act" id="a_reset">Reset to reference test (2 lobes)</button>
   <button class="act" id="a_chain">Chain (7 lobes, fixed)</button>
   <div class="box">
-    <div class="row"><span>chain length <b id="o_chainLen">7</b></span>
+    <div class="row"><span>lobes <b id="o_chainLen">7</b></span>
       <input type="range" id="s_chainLen" min="3" max="16" step="1" value="7"></div>
     <div class="row"><span>wander <b id="o_wander">0.70</b></span>
       <input type="range" id="s_wander" min="0" max="1.6" step="0.01" value="0.7"></div>
     <div class="row"><span>size variation <b id="o_sizeVar">0.55</b></span>
       <input type="range" id="s_sizeVar" min="0" max="1" step="0.01" value="0.55"></div>
     <button class="act" id="a_randChain">Randomise chain</button>
+    <button class="act" id="a_randRoles">Randomise by roles</button>
   </div>
+  <p class="hint">Chain walks a line — a bead chain. Roles places two to four
+     comparable masses adjacent to each other, then hangs smaller accents off
+     them. "chain length" is the total lobe count for both.</p>
   <button class="act" id="a_cluster">Cluster (4 lobes)</button>
   <button class="act" id="a_random">Random composition</button>
 
