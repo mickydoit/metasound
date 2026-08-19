@@ -1,5 +1,5 @@
 {
-  "name": "lobeform",
+  "name": "metasound",
   "version": "1.0.0",
   "description": "Name is a placeholder. No audio, no UI polish, no application. This exists to answer one question: can circle-based analytic geometry reproduce the reference shape language while staying editable?",
   "main": "index.js",

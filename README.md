@@ -1,90 +1,76 @@
-# lobeform
+# metasound
 
-A geometry prototype. Name is a placeholder.
-
-The eventual tool listens to someone speaking, singing, humming or whistling and
-generates abstract graphic compositions of rounded, connected forms. **None of
-the audio exists yet, deliberately.** Two questions come first: can circle-based
-analytic geometry reproduce the target shape language, and can the construction
-stay meaningfully editable in Figma rather than arriving as a dead outline?
-
-## Run it
+Speak, sing, hum or whistle. The recording is analysed into a voice fingerprint,
+and that fingerprint composes an abstract graphic form from rounded, connected
+masses. Export it as SVG.
 
     npm start                       # python3 -m http.server 8090
-    npm test                        # 8 tests, no browser needed
+    npm test                        # 16 tests, no browser needed
 
-Then open <http://localhost:8090>.
+Then open <http://localhost:8090>, hit **Record voice**, make a noise, stop.
 
-Click empty space to add a lobe, click a lobe to select it, scroll over it to
-resize, shift-click a second lobe to toggle a link, click a bridge to select that
-link. Delete removes the selection. Every parameter is a live slider and nothing
-is locked.
+## Voice to form
 
-Export SVG (named parts or one merged path) or the construction JSON from the
-panel. The JSON carries lobes, per-lobe warp, links and per-link overrides — the
-construction, not the contour.
+Seven features drive the composition, and only seven. A fingerprint carries
+sixteen fields; wiring all of them would make the result unreadable — you could
+no longer tell which part of your voice caused which part of the design.
+
+| feature | drives | why |
+|---|---|---|
+| `volMean` loudness | mass scale | loudness reads as weight |
+| `volVar` dynamics | size variation | a varied delivery earns a dominant-and-accent hierarchy; a monotone one earns comparable masses |
+| `pitchConfidence` | join flow | a sustained tone fuses broadly; breathy or consonant-heavy speech gives narrower necks |
+| `centroid` brightness | taper | bright and sibilant grows teardrop tails; a dark hum stays round |
+| `spread` timbre | warp | a complex timbre deforms lobes off-circle; a pure whistle keeps them round |
+| `pitchMedian` | warp order | the one place frequency has a real visual analogue — how many undulations, not how deep |
+| `velocity` onset rate | lobe count | the only genuinely countable feature, so the only one driving a count |
+
+Chroma, note set, consonance, contour, pitch range, attack slope and duration are
+deliberately **unmapped** — the reasons are in `js/voice.js`. Harmonic content has
+no natural shape meaning, and duration mapping to complexity would turn the
+record button into a complexity slider.
+
+**Voice sets the character; the seed sets the arrangement.** The fingerprint's
+own seed makes one recording reproduce the same composition, and *New variation*
+re-rolls the layout without touching a single mapped parameter — so several
+compositions from one recording still read as the same voice. Every slider stays
+editable afterwards.
 
 ## The geometry
 
-`js/bridge-core.js` is canonical and has no dependencies. Everything else
-delegates to it: the browser playground, the SVG renderer, and the Figma plugin
-via `tools/build-plugin.mjs`, which inlines it because Figma has no module
-loader. A second copy of the maths is how the canvas and the vector output start
-to disagree.
+`js/bridge-core.js` is canonical and has no dependencies. A bridge between two
+lobes is a **cubic Bézier whose attachment points slide around each circle**
+between the two circles' intersection angle (`spread` 0) and their common-tangent
+angle (`spread` 1). At spread 1 the attachments lie *on* the tangent line, so any
+handle is collinear with the chord and the sides go straight — which is why a
+convex-hull bridge has flat sides. Below 1 the curve bows into a concave waist
+while still leaving each circle tangentially, so no corner is expressible.
 
-A bridge between two lobes is a **cubic Bézier whose attachment points slide
-around each circle** between the two circles' intersection angle (`spread` 0) and
-their common-tangent angle (`spread` 1). At spread 1 the attachments lie *on* the
-tangent line, so any handle is collinear with the chord and the sides go straight
-— which is why a convex-hull bridge has flat sides. Below 1 the collinearity
-breaks and the curve bows into a concave waist while still leaving each circle
-tangentially, so no corner is expressible anywhere on the outline.
+Two invariants have tests because both produced disqualifying output when absent:
+**winding direction** (every ring is unioned by a nonzero fill, so opposite
+winding cancels to a hole) and **no unseeded randomness in the generators** (a
+stray `Math.random` would silently make compositions unreproducible while still
+looking plausible).
 
-Lobes can be warped by a low-order harmonic radius, per lobe. Warp amplitude 0
-delegates to the unwarped path and produces byte-identical output — asserted in
-the test suite.
+Composition is by **role**: two to four comparable masses placed *adjacent* —
+that adjacency is what makes the broad fusions and the void between them — then
+smaller accents hung off them, with a minimum angular separation so the result
+doesn't read as a paw. Accents size as a fraction of their host and their links
+carry a high spread override, because a teardrop wants a smooth taper where a
+mass-to-mass fusion wants a broad waist.
 
-**Winding direction is load-bearing.** Every ring is unioned by a nonzero fill,
-so two overlapping rings of opposite winding cancel to a hole. That caused three
-separate bugs before `test/winding.test.js` pinned it with a signed-area
-assertion.
+## Provenance
 
-## Composition
-
-Three randomisers, kept separate rather than merged so they can be compared:
-
-- **chain** — bounded-turn random walk. Reads as a caterpillar: radii drawn
-  independently average into a uniform tube however wide the range.
-- **roles** — two to four comparable masses placed adjacent, which is what
-  produces the broad fusions and the negative space between them, then smaller
-  accents hung off them round-robin with angular separation.
-- **scatter** — flat random placement.
-
-Links are always **explicit** entries with `auto` / `forced` / `forbidden` per
-pair. Auto-linking only seeds the graph from proximity; it is never the
-connection rule, which is what lets two lobes sit close together and
-deliberately not connect.
-
-## Figma
-
-`figma-proof/` is a **measurement rig, not an importer**. It exists to answer how
-responsive derived geometry can be when edited through real Figma source nodes.
-
-Measured: `documentchange` delivers at roughly 4–10 Hz during a real drag
-(122 ms median), while geometry compute is 42 µs and a vector write 1.89 ms —
-about 2.7% of the budget. The constraint is Figma's event cadence, not our code,
-so live editing there is *responsive stepped*, never 60 fps.
-
-Figma's SVG importer converts every shape to `VECTOR`, so an exported `<circle>`
-does not arrive as a parametric ellipse. Only a plugin calling
-`figma.createEllipse()` can produce one.
+The audio layer in `js/audio/` is vendored from **soundform** — `features.js`
+(pitch detection, chroma, spectral flux, fingerprint) and `engine.js` (mic
+capture and per-frame analysis), unmodified apart from their imports. The
+geometry is carried over from **lobeform**, whose git history this repo
+preserves. Neither of those projects is modified by this one.
 
 ## Known limits
 
-- Compositions have a compact, roughly circular footprint; the references sprawl.
-- Accents are round bumps on necks rather than long tapering teardrops.
+- Compositions have a compact, roughly circular footprint; sprawl is not modelled.
 - Negative space is incidental rather than shaped.
 - `polygon-clipping` throws on exactly-tangent input (fusion 1.0 at low spread).
-  Display-only — the playground uses canvas fill, not the clipper.
-- A subtractive flow terminating inside a mass creates a cusp where it crosses
-  the silhouette. Unsolved.
+  Display-only — the canvas uses a nonzero fill, not the clipper.
+- Nothing is done with live audio yet; recording is capture-then-compose.

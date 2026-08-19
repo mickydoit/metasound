@@ -19,6 +19,12 @@ globalThis.document = {
 };
 globalThis.devicePixelRatio = 2;
 globalThis.addEventListener = () => {};
+// navigator is getter-only in Node; define it rather than assign
+Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: { getUserMedia: async () => ({}) }, clipboard: {} }, configurable: true });
+globalThis.AudioContext = class { constructor() {} createAnalyser() { return {}; } };
+globalThis.setInterval = () => 0;
+globalThis.clearInterval = () => {};
+globalThis.URL = globalThis.URL || class {};
 globalThis.Path2D = class { moveTo(){} arc(){} bezierCurveTo(){} closePath(){} };
 try {
   await import(new URL('../js/play.js', import.meta.url).href);

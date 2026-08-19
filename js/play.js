@@ -8,6 +8,9 @@
 
 import { bridgeSegmentsW, lobeOutline, isConvex } from './bridge-core.js?v=8';
 import { buildSvg, buildJson } from './export.js?v=1';
+import { AudioEngine } from './audio/engine.js';
+import { buildFingerprint } from './audio/features.js';
+import { paramsFromFingerprint, mulberry32, MAPPINGS } from './voice.js';
 
 const errEl = document.getElementById('err');
 const fail = (m) => { errEl.style.display = 'block'; errEl.textContent = String(m); };
@@ -15,9 +18,16 @@ addEventListener('error', (e) => fail('ERROR: ' + (e.message || e)));
 addEventListener('unhandledrejection', (e) => fail('PROMISE: ' + (e.reason && e.reason.message)));
 
 const MODES = ['auto', 'forced', 'forbidden'];
+
+// Swappable so a fingerprint's seed can make one recording reproduce the same
+// composition, while a variation index re-rolls the arrangement without
+// changing the voice-derived character.
+let RNG = Math.random;
+const setSeed = (n) => { RNG = mulberry32(n >>> 0); };
+const clearSeed = () => { RNG = Math.random; };
 const P = { spread: 0.6, fusion: 1.0, attraction: 0.55, handleRate: 2.4,
             warp: 0, order: 3, phaseSpread: 1.1,
-            chainLen: 7, wander: 0.7, sizeVar: 0.55, taper: 0.35 };
+            chainLen: 7, wander: 0.7, sizeVar: 0.55, taper: 0.35, massScale: 1 };
 const D = { silhouette: true, circles: true, base: false, centres: false, attach: true,
             handles: false, axis: false, labels: true, invert: false };
 
@@ -48,13 +58,13 @@ function setComposition(ls, autolink = true) {
 // so any k <= 1 + attraction connects.
 function randomChain() {
   const n = P.chainLen;
-  const rnd = (a, b) => a + Math.random() * (b - a);
+  const rnd = (a, b) => a + RNG() * (b - a);
   const base = 56, spanLo = 1 - 0.62 * P.sizeVar, spanHi = 1 + 0.85 * P.sizeVar;
 
   let pts = null;
   for (let attempt = 0; attempt < 24 && !pts; attempt++) {
     const out = [];
-    let x = 0, y = 0, ang = Math.random() * Math.PI * 2;
+    let x = 0, y = 0, ang = RNG() * Math.PI * 2;
     let r = base * rnd(spanLo, spanHi);
     out.push([x, y, r]);
     let ok = true;
@@ -108,8 +118,8 @@ function randomChain() {
 // Offered alongside the flat randomisers, not instead of them.
 function randomRoles() {
   const n = P.chainLen;
-  const rnd = (a, b) => a + Math.random() * (b - a);
-  const base = 84;
+  const rnd = (a, b) => a + RNG() * (b - a);
+  const base = 84 * (P.massScale ?? 1);
   const nMass = Math.max(2, Math.min(4, Math.round(n * 0.45)));
   const massSpan = 0.14 + 0.22 * P.sizeVar;     // masses stay comparable
   const accSpan = 0.30 + 0.30 * P.sizeVar;
@@ -124,7 +134,7 @@ function randomRoles() {
   // is a broad fusion rather than a connector.
   for (let m = 1; m < nMass; m++) {
     for (let t = 0; t < 60; t++) {
-      const hostI = Math.floor(Math.random() * placed.length);
+      const hostI = Math.floor(RNG() * placed.length);
       const h = placed[hostI];
       const r = base * rnd(1 - massSpan, 1 + massSpan);
       const ang = rnd(0, Math.PI * 2);
@@ -710,6 +720,90 @@ $('a_dlSvg').addEventListener('click', () => {
 $('a_dlJson').addEventListener('click', () => {
   download(stamp() + '.json', buildJson(lobes, links, P), 'application/json');
   say(`saved ${stamp()}.json`);
+});
+
+// ── voice ────────────────────────────────────────────────────────────
+let engine = null, frames = [], recStart = 0, recTimer = null, lastFp = null, variation = 0;
+
+function vsay(m, bad) {
+  const el = $('vmsg');
+  el.textContent = m;
+  el.style.color = bad ? '#c0392b' : '#1a9e4b';
+}
+function showFingerprint(fp, p) {
+  $('vtable').innerHTML = MAPPINGS.map(([field, target]) => {
+    const raw = fp[field];
+    const out = target === 'mass scale' ? p.massScale
+      : target === 'size variation' ? p.sizeVar
+      : target === 'spread (join flow)' ? p.spread
+      : target === 'taper' ? p.taper
+      : target === 'warp amount' ? p.warp
+      : target === 'warp order' ? p.order : p.lobes;
+    const fmt = (v) => (Number.isInteger(v) ? v : (+v).toFixed(2));
+    return `<div class="vrow"><span>${field}</span><b>${Number.isFinite(raw) ? raw.toFixed(2) : '-'}</b>`
+      + `<em>${target}</em><b>${fmt(out)}</b></div>`;
+  }).join('') + `<div class="vrow"><span>seed</span><b>${p.seed}</b><em>variation</em><b>${variation}</b></div>`;
+}
+
+// Voice sets the character; the seed sets the arrangement. Re-rolling variation
+// keeps every mapped parameter and only moves the lobes.
+function composeFromVoice() {
+  if (!lastFp) return;
+  const p = paramsFromFingerprint(lastFp);
+  Object.assign(P, {
+    massScale: p.massScale, sizeVar: p.sizeVar, spread: p.spread,
+    taper: p.taper, warp: p.warp, order: p.order, chainLen: p.lobes,
+  });
+  for (const k of ['spread', 'sizeVar', 'taper', 'warp', 'order', 'chainLen']) {
+    const el = $('s_' + k), out = $('o_' + k);
+    if (el) el.value = P[k];
+    if (out) out.textContent = k === 'order' || k === 'chainLen' ? P[k] : P[k].toFixed(k === 'warp' ? 3 : 2);
+  }
+  setSeed(p.seed + variation * 0x9e3779b1);
+  randomRoles();
+  clearSeed();                                  // manual edits stay unseeded
+  showFingerprint(lastFp, p);
+}
+
+async function startRec() {
+  try {
+    engine = engine || new AudioEngine();
+    await engine.startMic();
+  } catch (e) {
+    vsay('microphone refused: ' + (e && e.message), true);
+    return;
+  }
+  frames = []; recStart = Date.now();
+  $('a_rec').textContent = 'Stop and compose';
+  $('a_rec').style.background = '#c0392b';
+  $('a_rec').style.color = '#fff';
+  recTimer = setInterval(() => {
+    const f = engine.getMusicalFrame();
+    if (f) frames.push(f);
+    const secs = ((Date.now() - recStart) / 1000).toFixed(1);
+    const lvl = f ? Math.round(Math.min(1, f.rms * 4) * 20) : 0;
+    vsay(`recording ${secs}s  ${frames.length} frames  ` + '\u2588'.repeat(lvl));
+  }, 1000 / 30);
+}
+function stopRec() {
+  clearInterval(recTimer); recTimer = null;
+  if (engine) engine.stop();
+  $('a_rec').textContent = 'Record voice';
+  $('a_rec').style.background = '';
+  $('a_rec').style.color = '';
+  const dur = (Date.now() - recStart) / 1000;
+  if (frames.length < 8) { vsay(`only ${frames.length} frames — hold it longer`, true); return; }
+  lastFp = buildFingerprint(frames, dur);
+  variation = 0;
+  composeFromVoice();
+  vsay(`${frames.length} frames over ${dur.toFixed(1)}s — composed`);
+}
+$('a_rec').addEventListener('click', () => (recTimer ? stopRec() : startRec()));
+$('a_vary').addEventListener('click', () => {
+  if (!lastFp) { vsay('record something first', true); return; }
+  variation++;
+  composeFromVoice();
+  vsay(`variation ${variation} — same voice, new arrangement`);
 });
 
 function refresh() { rebuildLinkList(); syncPanels(); draw(); }

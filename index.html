@@ -1,4 +1,4 @@
-<meta charset="utf-8"><title>lobeform — playground</title>
+<meta charset="utf-8"><title>metasound — voice to form</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; }
@@ -39,10 +39,30 @@
   #err { display:none; padding:8px 10px; margin-bottom:10px; border-radius:4px;
          background:#fee; color:#900; font:11px ui-monospace,monospace; }
   .hint { font-size:11px; opacity:.55; line-height:1.5; margin:6px 0 0; }
+  #vtable { margin-top:6px; }
+  .vrow { display:grid; grid-template-columns: 1fr auto 1fr auto; gap:6px; align-items:baseline;
+          font:10.5px ui-monospace,monospace; padding:2px 0; border-bottom:1px solid #f0f0f0; }
+  .vrow span { opacity:.6; }
+  .vrow em { font-style:normal; opacity:.6; text-align:right; }
+  .vrow b { font-weight:600; }
+  #vmsg { font:11px ui-monospace,monospace; min-height:15px; color:#1a9e4b; margin-top:6px;
+          word-break:break-all; }
+  #a_rec { font-weight:600; }
 </style>
 <div id="stage"><canvas id="cv"></canvas></div>
 <aside>
   <div id="err"></div>
+
+  <h4>voice</h4>
+  <button class="act" id="a_rec">Record voice</button>
+  <button class="act" id="a_vary">New variation (same voice)</button>
+  <div id="vmsg"></div>
+  <div id="vtable"></div>
+  <p class="hint">Speak, sing, hum or whistle, then stop. The voice sets the
+     character — seven features, each mapped to one parameter and shown above.
+     Variation re-rolls the arrangement without changing any of them, so the
+     composition stays recognisably the same voice. Every slider below stays
+     editable afterwards.</p>
 
   <h4>defaults / whole system</h4>
   <div class="row"><span>spread (join flow) <b id="o_spread">0.60</b></span>
